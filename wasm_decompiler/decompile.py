@@ -379,10 +379,16 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
         if name == "call_indirect":
             ti = ops[0]
             count = _param_count(module, ti)
+            itext, iprec = stack.pop(name)
             args = [stack.pop(name) for _ in range(count)]
             args.reverse()
             atexts = [_paren(t, p, 1) for t, p in args]
-            stack.push(f"call_indirect({', '.join(atexts)})", 1)
+            stack.push(
+                f"call_indirect({_paren(itext, iprec, 1)}"
+                + (f", {', '.join(atexts)}" if atexts else "")
+                + ")",
+                1,
+            )
             continue
 
         if base == "load" or base.startswith("load"):
@@ -459,6 +465,26 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
         if base in _UNARY_BASES or base.startswith("trunc_sat"):
             text, prec = stack.pop(name)
             stack.push(f"{name}({_paren(text, prec, 1)})", 1)
+            continue
+
+        if name == "v128.const":
+            stack.push("v128_const(" + ", ".join(str(b) for b in ops[0]) + ")", 1)
+            continue
+
+        if base in ("splat", "extract_lane") or name.endswith("_splat"):
+            text, prec = stack.pop(name)
+            suffix = f", {ops[0]}" if ops else ""
+            stack.push(f"{name}({_paren(text, prec, 1)}{suffix})", 1)
+            continue
+
+        if base in ("replace_lane", "swizzle", "shuffle"):
+            rtext, rprec = stack.pop(name)
+            ltext, lprec = stack.pop(name)
+            suffix = f", {ops[0]}" if ops else ""
+            stack.push(
+                f"{name}({_paren(ltext, lprec, 1)}, {_paren(rtext, rprec, 1)}{suffix})",
+                1,
+            )
             continue
 
         emit(f"// unsupported: {name} {_fmt_ops(ops)}")

@@ -224,6 +224,29 @@ _PREFIX = {
     0x11: "table.fill",
 }
 
+_SIMD = {
+    0: "v128.load", 1: "v128.load8x8_s", 2: "v128.load8x8_u",
+    3: "v128.load16x4_s", 4: "v128.load16x4_u", 5: "v128.load32x2_s",
+    6: "v128.load32x2_u", 7: "v128.load8_splat", 8: "v128.load16_splat",
+    9: "v128.load32_splat", 10: "v128.load64_splat", 11: "v128.store",
+    12: "v128.const", 13: "i8x16.shuffle", 14: "i8x16.swizzle",
+    15: "i8x16.splat", 16: "i16x8.splat", 17: "i32x4.splat",
+    18: "i64x2.splat", 19: "f32x4.splat", 20: "f64x2.splat",
+    21: "i8x16.extract_lane_s", 22: "i8x16.extract_lane_u",
+    23: "i8x16.replace_lane", 24: "i16x8.extract_lane_s",
+    25: "i16x8.extract_lane_u", 26: "i16x8.replace_lane",
+    27: "i32x4.extract_lane", 28: "i32x4.replace_lane",
+    29: "i64x2.extract_lane", 30: "i64x2.replace_lane",
+    31: "f32x4.extract_lane", 32: "f32x4.replace_lane",
+    33: "f64x2.extract_lane", 34: "f64x2.replace_lane",
+    84: "v128.load8_lane", 85: "v128.load16_lane", 86: "v128.load32_lane",
+    87: "v128.load64_lane", 88: "v128.store8_lane", 89: "v128.store16_lane",
+    90: "v128.store32_lane", 91: "v128.store64_lane",
+    92: "v128.load32_zero", 93: "v128.load64_zero",
+    94: "f32x4.demote_f64x2_zero", 95: "f64x2.promote_low_f32x4",
+    174: "i32x4.add", 230: "f32x4.mul",
+}
+
 
 def decode(code: bytes) -> list[Instruction]:
     reader = Reader(code)
@@ -233,7 +256,19 @@ def decode(code: bytes) -> list[Instruction]:
         opcode = reader.read_byte()
         name = OPCODES.get(opcode)
         operands: tuple = ()
-        if opcode == 0xFC:
+        if opcode == 0xFD:
+            sub = reader.read_u32_leb()
+            opcode = 0xFD00 + sub
+            name = _SIMD.get(sub, f"simd.op{sub}")
+            if sub <= 11 or sub in (92, 93):
+                operands = (reader.read_u32_leb(), reader.read_u32_leb())
+            elif sub in (12, 13):
+                operands = (tuple(reader.read_bytes(16)),)
+            elif 21 <= sub <= 34:
+                operands = (reader.read_byte(),)
+            elif 84 <= sub <= 91:
+                operands = (reader.read_u32_leb(), reader.read_u32_leb(), reader.read_byte())
+        elif opcode == 0xFC:
             sub = reader.read_u32_leb()
             opcode = 0xFC00 + sub
             name = _PREFIX.get(sub)
