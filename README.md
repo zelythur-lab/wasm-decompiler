@@ -1,84 +1,106 @@
 # wasm-decompiler
 
-Work in progress.
+Turn a `.wasm` binary into readable C-like pseudocode. Lightweight Python
+CLI, standard library only, no dependencies — no Ghidra install needed for a
+first look at a WebAssembly module.
 
-A lightweight, dependency-free WebAssembly binary reader and disassembler.
-The goal is readable pseudocode output rather than a fully optimizing
-decompiler. v0.8 adds exceptions (try_table/throw/tags), threads atomics (0xFE), and CLI --func/-o; there are no
-external dependencies, only the Python standard library.
+WABT removed its `wasm-decompile` tool in 1.0.42 and Ghidra has no built-in
+WebAssembly support, so this fills the gap for quick reverse-engineering and
+CTF work: point it at a `.wasm` file and read pseudocode instead of raw
+stack-machine instructions.
+
+## Install
+
+From source (Python 3.10+):
+
+```sh
+git clone https://github.com/zelythur-lab/wasm-decompiler
+cd wasm-decompiler
+pip install .
+wasmdec --version
+```
+
+Or run without installing, from the repository root:
+
+```sh
+python3 -m wasm_decompiler file.wasm
+```
 
 ## Usage
 
-Run from the repository root:
-
-    python3 -m wasm_decompiler file.wasm
-
-Optional flag:
-
-    -d, --decompile   decompile bodies to straight-line pseudocode
-    --version         show the version and exit
-
-Output is written in a fixed order. First the imports, one per line:
-
-    import <module>.<name> : func<type_index>
-
-Non-function imports print the kind number instead of `func<type_index>`.
-
-Next the exports, one per line:
-
-    export <name> = func <index>
-
-Non-function exports print the kind number instead of `func <index>`.
-
-Finally every function, imported functions first occupying the leading
-indices and function bodies starting after the last import:
-
-    func <index> <name> (<params>) -> (<results>)
-      locals: <type1, type2, ...>
-      <instruction>
-      <instruction>
-
-The function name comes from the name section and is empty when absent.
-The locals line is omitted when there are no locals. Each instruction is
-indented two spaces. block/loop/if increase indentation by one layer after
-printing, end decreases by one layer before printing, and else decreases,
-prints, then increases back. Each layer is two spaces and the base layer
-is two spaces.
-
-Read failures and malformed binaries print `error: ...` to stderr and
-exit with status 1, without a traceback.
+```sh
+wasmdec file.wasm              # disassembly
+wasmdec -d file.wasm           # decompile to pseudocode
+wasmdec -d --func gcd file.wasm   # only one function (name or index)
+wasmdec -d -o out.txt file.wasm   # write to a file
+```
 
 ## Example
 
-    $ python3 -m wasm_decompiler add.wasm
-    export add = func 0
-    func 0 add (i32, i32) -> (i32)
-      local.get 0
-      local.get 1
-      i32.add
-      end
+Real output. The input is `gcd` from `tests/samples/sample.c`, compiled with
+`clang --target=wasm32 -O2`:
 
-    $ python3 -m wasm_decompiler -d add.wasm
-    export add = func 0
-    func 0 add (i32, i32) -> (i32)
-      return a + b;
+```text
+$ wasmdec -d --func gcd sample.wasm
+func 2 gcd (i32, i32) -> (i32)
+  locals: i32
+  L0: {
+    if (b) break L0;
+    return a;
+  }
+  L1: while (true) {
+    b = a % (v0 = b);
+    a = v0;
+    if (b) continue L1;
+  }
+  return v0;
+```
 
-Control flow is reconstructed with labeled blocks, `while (true)` loops,
-`if`/`else`, labeled `break`/`continue`, and `switch` for `br_table`.
-Block results are carried through `r<N>` variables. The common
-block+loop+exit-check shape is folded into a real `while (cond)` loop,
-and `i32.const` pointers into data segments are annotated with the
-string they point at, e.g. `1024 /* "hello" */`.
+Parameters are named `a`, `b`, `c`… and locals `v0`, `v1`…. Pointers into
+data segments are annotated with the string they reference:
 
-## Roadmap
+```text
+  return 65536 /* "hello wasm" */;
+```
 
-- v0.9: README examples, CHANGELOG, release prep
+## What it handles
+
+- Core instruction set, sign-extension, saturating truncation, bulk memory
+- Control-flow reconstruction: labeled blocks, `if`/`else`, `while` loops
+  (the common block+loop+exit-check shape folds into a real `while (cond)`),
+  labeled `break`/`continue`, `switch` for `br_table`
+- SIMD proposal (0xFD prefix): loads/stores, splat, lane extract/replace,
+  shuffle/swizzle, `v128.const`
+- GC proposal: struct/array types, rec groups, ref types, `struct.new/get/set`,
+  `array.new/get/len`, `ref.test/cast`
+- Exceptions proposal: `try_table`, `throw`, `throw_ref`, tag section
+- Threads proposal: atomic loads/stores/RMW, wait/notify, fence
+- Name section function names, data-segment string annotations
+- Unknown sections are skipped; malformed binaries print a clear
+  `error: ...` and exit 1, never a traceback
+
+Validated against real clang wasm32 output (plain, `-msimd128`, `-matomics`)
+with zero unsupported instructions across the sample corpus in
+`tests/samples/`.
+
+## Limitations
+
+This is a readability tool, not an optimizing decompiler:
+
+- Output is pseudocode for reading, not recompilable source
+- Block results travel through `r<N>` variables; some loop shapes stay as
+  `while (true)` with labeled breaks instead of folding to `while (cond)`
+- Rare proposal opcodes outside the lists above print as
+  `// unsupported: ...` comments instead of failing
+- No type inference beyond signatures; memory accesses render as
+  `*(i32*)(addr + offset)`
 
 ## Tests
 
-Run the test suite with unittest discovery:
+```sh
+python3 -m unittest discover -s tests -v
+```
 
-    python3 -m unittest discover -s tests -v
+## License
 
-No pip installation is provided yet (the project is not published), and no
-license is included at this stage.
+Not yet decided; a license will be added before the v1.0 public release.

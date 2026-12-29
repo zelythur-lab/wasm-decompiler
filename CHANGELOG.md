@@ -1,0 +1,55 @@
+# Changelog
+
+## 0.9.0
+
+- README rewritten with install, usage, real clang-output example,
+  feature list and honest limitations
+- This changelog
+
+## 0.8.0
+
+- Exceptions proposal: `try_table`, `try`/`catch`, `throw`, `throw_ref`,
+  tag section parsing
+- Threads proposal: atomic loads/stores/RMW, wait/notify, fence (0xFE)
+- Bulk memory/table operations decompile instead of `// unsupported`
+- CLI: `--func` to show one function, `-o` to write output to a file
+
+## 0.7.0
+
+- GC proposal: struct/array types, rec groups, sub types, ref heap types,
+  `struct.new/get/set`, `array.new/get/len`, `ref.test/cast` (0xFB)
+- Larger clang corpus sample (hash, sort, binary search, matrix multiply,
+  primes, collatz) with zero unsupported instructions
+
+## 0.6.0
+
+- SIMD proposal decoding and rendering (0xFD): loads/stores, splat,
+  lane extract/replace, shuffle/swizzle, `v128.const`
+- Fixed `call_indirect` treating the table index as an argument
+
+## 0.5.0
+
+- Validated against real `clang --target=wasm32 -O2` output
+- Packaging: pyproject, `wasmdec` console command
+- Fixed name-section parsing rejecting real-world modules
+
+## 0.4.0
+
+- While-condition sugar: block+loop+exit-check folds into `while (cond)`
+- Data-segment string annotations on pointer constants
+- Unknown sections are skipped instead of erroring
+
+## 0.3.0
+
+- Control-flow reconstruction: block/loop/if/else/br/br_if/br_table as
+  labeled blocks, `while`, `if`, labeled break/continue, `switch`
+
+## 0.2.0
+
+- Straight-line pseudocode recovery (`-d`): stack simulation, operator
+  precedence, calls, memory access, `select` as ternary
+
+## 0.1.0
+
+- Parser (sections, LEB128, name section) and disassembler (187 opcodes)
+- CLI with imports/exports/function listing
