@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+"""Command line interface for the wasm-decompiler tool.
+
+Reads a WebAssembly binary and prints a readable disassembly: imports,
+exports, then every function with its signature, locals, and instructions.
+Only the Python standard library is used.
+"""
+
+import argparse
+import sys
+from typing import List, Optional, Sequence
+
+from wasm_decompiler import __version__
+from wasm_decompiler.disasm import decode, format_instruction
+from wasm_decompiler.parser import WasmError, parse_module
+
+
+def _format_signature(params: List[str], results: List[str]) -> str:
+    """Render parameter/result lists as "(p1, p2) -> (r1)".
+
+    Empty lists render as "()" so every function keeps a stable shape.
+    """
+    param_text = ", ".join(params)
+    result_text = ", ".join(results)
+    return f"({param_text}) -> ({result_text})"
+
+
+def _render_import(entry) -> str:
+    """Render one import entry as a single output line.
+
+    Function imports print "func<type_index>"; other kinds print the
+    kind number instead.
+    """
+    if entry.kind == 0:
+        return (
+            f"import {entry.module}.{entry.name} : func{entry.type_index}"
+        )
+    return f"import {entry.module}.{entry.name} : {entry.kind}"
+
+
+def _render_export(entry) -> str:
+    """Render one export entry as a single output line.
+
+    Function exports print "func <index>"; other kinds print the kind
+    number instead of the word "func".
+    """
+    if entry.kind == 0:
+        return f"export {entry.name} = func {entry.index}"
+    return f"export {entry.name} = {entry.kind} {entry.index}"
+
+
+def _render_instructions(code: bytes) -> List[str]:
+    """Decode a function body and render each instruction with indentation.
+
+    block/loop/if increase the indent after printing, end decreases it
+    before printing, and else decreases, prints, then increases back.
+    Each indent layer is two spaces and the base layer is two spaces.
+    """
+    lines: List[str] = []
+    indent = 1
+    for instruction in decode(code):
+        if instruction.name == "end":
+            indent -= 1
+        elif instruction.name == "else":
+            indent -= 1
+        lines.append("  " * indent + format_instruction(instruction))
+        if instruction.name in ("block", "loop", "if"):
+            indent += 1
+        elif instruction.name == "else":
+            indent += 1
+    return lines
+
+
+def _render_function(module, index: int, import_count: int) -> List[str]:
+    """Render one function (imported or local) as output lines."""
+    lines: List[str] = []
+    if index < import_count:
+        entry = module.imports[index]
+        func_type = module.types[entry.type_index]
+        params = func_type.params
+        results = func_type.results
+        local_names: List[str] = []
+        code = b""
+    else:
+        body_index = index - import_count
+        func_type = module.types[module.func_type_indices[body_index]]
+        params = func_type.params
+        results = func_type.results
+        local_names = module.bodies[body_index].locals
+        code = module.bodies[body_index].code
+    name = module.function_names.get(index, "")
+    lines.append(f"func {index} {name} {_format_signature(params, results)}")
+    if local_names:
+        lines.append(f"  locals: {', '.join(local_names)}")
+    lines.extend(_render_instructions(code))
+    return lines
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Command line entry point for the wasm_decompiler tool."""
+    argument_parser = argparse.ArgumentParser(prog="wasm_decompiler")
+    argument_parser.add_argument("file", help="WebAssembly binary to read")
+    argument_parser.add_argument(
+        "--version", action="version", version=__version__
+    )
+    try:
+        args = argument_parser.parse_args(argv)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 1
+        return code
+
+    try:
+        with open(args.file, "rb") as handle:
+            data = handle.read()
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        module = parse_module(data)
+    except WasmError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    import_count = len(module.imports)
+
+    for entry in module.imports:
+        print(_render_import(entry))
+
+    for entry in module.exports:
+        print(_render_export(entry))
+
+    for index in range(import_count + len(module.bodies)):
+        for line in _render_function(module, index, import_count):
+            print(line)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
