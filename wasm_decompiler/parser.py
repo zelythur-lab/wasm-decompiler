@@ -235,6 +235,7 @@ def _parse_code_section(reader: Reader, module: Module) -> None:
 def _parse_name_section(reader: Reader, module: Module) -> None:
     section_name = reader.read_name()
     if section_name != "name":
+        reader.pos = len(reader._data)
         return
     while not reader.eof:
         sub_id = reader.read_byte()
@@ -247,10 +248,7 @@ def _parse_name_section(reader: Reader, module: Module) -> None:
                 index = sub_reader.read_u32_leb()
                 nm = sub_reader.read_name()
                 module.function_names[index] = nm
-        if not sub_reader.eof:
-            raise WasmError(
-                f"custom name subsection {sub_id} not fully consumed"
-            )
+        # unknown subsections (module name, locals, ...) are skipped
 
 
 def parse_module(data: bytes) -> Module:

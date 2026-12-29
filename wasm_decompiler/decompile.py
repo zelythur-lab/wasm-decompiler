@@ -319,7 +319,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
         if name == "local.tee":
             text, prec = stack.pop(name)
             var = _var_name(ops[0], param_count)
-            stack.push(f"({var} = {text})", 12)
+            stack.push(f"{var} = {text}", 12)
             continue
 
         if name == "global.get":
@@ -349,6 +349,9 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             rtext, rprec = stack.pop(name)
             ltext, lprec = stack.pop(name)
             left = _paren(ltext, lprec, prec)
+            if op == "+" and rtext.lstrip("-").isdigit() and rtext.startswith("-"):
+                stack.push(f"{left} - {rtext[1:]}", prec)
+                continue
             right = _paren(rtext, rprec, prec)
             stack.push(f"{left} {op} {right}", prec)
             continue
@@ -433,8 +436,8 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
 
         if name == "return":
             if stack.items:
-                text, _ = stack.pop(name)
-                emit(f"return {text};")
+                text, prec = stack.pop(name)
+                emit(f"return {_paren(text, prec, 11)};")
             else:
                 emit("return;")
             if frames:
@@ -462,7 +465,8 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
         del stack.items[frames[-1].base if frames else 0:]
 
     if stack.items and num_results > 0 and not frames:
-        lines.append(f"return {stack.top_text};")
+        text, prec = stack.items[-1]
+        lines.append(f"return {_paren(text, prec, 11)};")
 
     return _sugar_while(lines)
 

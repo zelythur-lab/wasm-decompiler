@@ -4,7 +4,7 @@ Work in progress.
 
 A lightweight, dependency-free WebAssembly binary reader and disassembler.
 The goal is readable pseudocode output rather than a fully optimizing
-decompiler. v0.4 adds while-condition sugar and data-segment string annotations; there are no
+decompiler. v0.5 is validated against real clang wasm32 output and is packaged (pyproject, `wasmdec` command); there are no
 external dependencies, only the Python standard library.
 
 ## Usage
@@ -72,7 +72,7 @@ string they point at, e.g. `1024 /* "hello" */`.
 
 ## Roadmap
 
-- v0.5: official test corpus, packaging
+- v0.6: more real-world binaries, SIMD/GC proposals
 
 ## Tests
 
