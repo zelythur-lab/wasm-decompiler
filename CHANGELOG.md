@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0
+
+- First public release
+- MIT license
+
 ## 0.9.0
 
 - README rewritten with install, usage, real clang-output example,

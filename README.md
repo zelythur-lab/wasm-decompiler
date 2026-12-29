@@ -103,4 +103,4 @@ python3 -m unittest discover -s tests -v
 
 ## License
 
-Not yet decided; a license will be added before the v1.0 public release.
+MIT. See [LICENSE](LICENSE).
