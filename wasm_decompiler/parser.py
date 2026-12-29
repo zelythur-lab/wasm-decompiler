@@ -131,6 +131,7 @@ class Module:
     globals_count: int = 0
     data_segments: List[tuple] = field(default_factory=list)
     struct_fields: Dict[int, int] = field(default_factory=dict)
+    tags: List[int] = field(default_factory=list)
 
 
 _HEAP_TYPES = {
@@ -328,6 +329,10 @@ def parse_module(data: bytes) -> Module:
             _parse_code_section(section_reader, module)
         elif section_id == 11:
             _parse_data_section(section_reader, module)
+        elif section_id == 13:
+            for _ in range(section_reader.read_u32_leb()):
+                section_reader.read_byte()  # attribute
+                module.tags.append(section_reader.read_u32_leb())
         else:
             continue  # unknown section: skip
         if not section_reader.eof:

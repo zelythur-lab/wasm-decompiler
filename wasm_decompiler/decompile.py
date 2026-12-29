@@ -196,7 +196,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
 
         # Dead code after br/return: skip until matching else/end.
         if frames and frames[-1].dead:
-            if name in ("block", "loop", "if"):
+            if name in ("block", "loop", "if", "try", "try_table"):
                 frames[-1].dead_depth += 1
                 continue
             if name == "else" and frames[-1].dead_depth == 0:
@@ -213,7 +213,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             else:
                 continue
 
-        if name in ("block", "loop", "if"):
+        if name in ("block", "loop", "if", "try", "try_table"):
             cond = None
             if name == "if":
                 ctext, cprec = stack.pop(name)
@@ -224,12 +224,32 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             if rtype:
                 emit(f"{rtype} {frame.result_var};")
             frames.append(frame)
-            if name == "block":
+            if name in ("try", "try_table"):
+                extra = ""
+                if name == "try_table" and len(ops) > 1 and ops[1]:
+                    extra = " /* catch: " + ", ".join(
+                        f"tag{tag}->L{label}" if tag is not None else f"all->L{label}"
+                        for _kind, tag, label in ops[1]
+                    ) + " */"
+                emit(f"{frame.label}: try {{{extra}", dedent=1)
+            elif name == "block":
                 emit(f"{frame.label}: {{", dedent=1)
             elif name == "loop":
                 emit(f"{frame.label}: while (true) {{", dedent=1)
             else:
                 emit(f"if ({cond}) {{", dedent=1)
+            continue
+
+        if name in ("catch", "catch_all"):
+            if not frames or frames[-1].kind != "try":
+                raise WasmError(f"{name} without try")
+            frame = frames[-1]
+            if frame.result_var and len(stack.items) > frame.base:
+                text, _ = stack.pop(name)
+                emit(f"{frame.result_var} = {text};")
+            del stack.items[frame.base:]
+            label = f"tag{ops[0]}" if name == "catch" else "all"
+            emit(f"}} catch ({label}) {{", dedent=1)
             continue
 
         if name == "else":
@@ -344,7 +364,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             stack.push(repr(ops[0]), 1)
             continue
 
-        if base in _BINARY:
+        if base in _BINARY and ".atomic." not in name:
             op, prec = _BINARY[base]
             rtext, rprec = stack.pop(name)
             ltext, lprec = stack.pop(name)
@@ -516,6 +536,65 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             args.reverse()
             atexts = [_paren(t, p, 1) for t, p in args]
             stack.push(f"{name}({', '.join(atexts)})", 1)
+            continue
+
+        if name == "throw":
+            emit(f"throw tag{ops[0]};")
+            if frames:
+                frames[-1].dead = True
+                frames[-1].dead_depth = 0
+            continue
+
+        if name == "throw_ref":
+            text, prec = stack.pop(name)
+            emit(f"throw {_paren(text, prec, 11)};")
+            if frames:
+                frames[-1].dead = True
+                frames[-1].dead_depth = 0
+            continue
+
+        if ".atomic.rmw" in name or name in (
+            "memory.atomic.notify", "memory.atomic.wait32",
+            "memory.atomic.wait64",
+        ):
+            arity = 3 if ("cmpxchg" in name or "wait" in name) else 2
+            args = [stack.pop(name) for _ in range(arity)]
+            args.reverse()
+            atexts = [_paren(t, p, 1) for t, p in args]
+            stack.push(f"{name}({', '.join(atexts)})", 1)
+            continue
+
+        if name == "atomic.fence":
+            emit("atomic_fence();")
+            continue
+
+        if name in ("memory.fill", "memory.copy", "memory.init",
+                    "table.fill", "table.copy", "table.init",
+                    "data.drop", "elem.drop"):
+            arity = 0 if name in ("data.drop", "elem.drop") else 3
+            args = [stack.pop(name) for _ in range(arity)]
+            args.reverse()
+            atexts = [_paren(t, p, 1) for t, p in args]
+            emit(f"{name}({', '.join(atexts)});")
+            continue
+
+        if name in ("table.get", "table.size"):
+            if name == "table.get":
+                text, prec = stack.pop(name)
+                stack.push(f"table_get({_paren(text, prec, 1)})", 1)
+            else:
+                stack.push("table_size()", 1)
+            continue
+
+        if name in ("table.set", "table.grow"):
+            arity = 2
+            args = [stack.pop(name) for _ in range(arity)]
+            args.reverse()
+            atexts = [_paren(t, p, 1) for t, p in args]
+            if name == "table.grow":
+                stack.push(f"table_grow({', '.join(atexts)})", 1)
+            else:
+                emit(f"table_set({', '.join(atexts)});")
             continue
 
         emit(f"// unsupported: {name} {_fmt_ops(ops)}")

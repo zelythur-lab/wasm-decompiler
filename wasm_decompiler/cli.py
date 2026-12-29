@@ -115,6 +115,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     argument_parser.add_argument(
         "--version", action="version", version=__version__
     )
+    argument_parser.add_argument(
+        "-o", "--output", help="write output to this file instead of stdout"
+    )
+    argument_parser.add_argument(
+        "--func", help="only show the function with this name or index"
+    )
     try:
         args = argument_parser.parse_args(argv)
     except SystemExit as exc:
@@ -135,21 +141,38 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
 
     import_count = sum(1 for e in module.imports if e.kind == 0)
+    out: List[str] = []
 
-    for entry in module.imports:
-        print(_render_import(entry))
-
-    for entry in module.exports:
-        print(_render_export(entry))
+    if not args.func:
+        for entry in module.imports:
+            out.append(_render_import(entry))
+        for entry in module.exports:
+            out.append(_render_export(entry))
 
     try:
         for index in range(import_count + len(module.bodies)):
-            for line in _render_function(module, index, import_count, args.decompile):
-                print(line)
+            if args.func and args.func not in (
+                str(index),
+                module.function_names.get(index, ""),
+            ):
+                continue
+            out.extend(
+                _render_function(module, index, import_count, args.decompile)
+            )
     except WasmError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
+    text = "\n".join(out) + ("\n" if out else "")
+    if args.output:
+        try:
+            with open(args.output, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        except OSError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    else:
+        sys.stdout.write(text)
     return 0
 
 

@@ -24,7 +24,7 @@ OPCODES = {
     0x07: "catch",
     0x08: "throw",
     0x09: "rethrow",
-    0x0A: "end",
+    0x0A: "throw_ref",
     0x0B: "end",
     0x0C: "br",
     0x0D: "br_if",
@@ -32,6 +32,11 @@ OPCODES = {
     0x0F: "return",
     0x10: "call",
     0x11: "call_indirect",
+    0x12: "return_call",
+    0x13: "return_call_indirect",
+    0x18: "delegate",
+    0x19: "catch_all",
+    0x1F: "try_table",
     0x1A: "drop",
     0x1B: "select",
     0x1C: "select_t",
@@ -261,6 +266,9 @@ _GC = {
 }
 
 
+_ATOMIC = {0: 'memory.atomic.notify', 1: 'memory.atomic.wait32', 2: 'memory.atomic.wait64', 3: 'atomic.fence', 16: 'i32.atomic.load', 17: 'i64.atomic.load', 18: 'i32.atomic.load8_u', 19: 'i32.atomic.load16_u', 20: 'i64.atomic.load8_u', 21: 'i64.atomic.load16_u', 22: 'i64.atomic.load32_u', 23: 'i32.atomic.store', 24: 'i64.atomic.store', 25: 'i32.atomic.store8', 26: 'i32.atomic.store16', 27: 'i64.atomic.store8', 28: 'i64.atomic.store16', 29: 'i64.atomic.store32', 30: 'i32.atomic.rmw.add', 31: 'i64.atomic.rmw.add', 32: 'i32.atomic.rmw8_u.add', 33: 'i32.atomic.rmw16_u.add', 34: 'i64.atomic.rmw8_u.add', 35: 'i64.atomic.rmw16_u.add', 36: 'i64.atomic.rmw32_u.add', 37: 'i32.atomic.rmw.sub', 38: 'i64.atomic.rmw.sub', 39: 'i32.atomic.rmw8_u.sub', 40: 'i32.atomic.rmw16_u.sub', 41: 'i64.atomic.rmw8_u.sub', 42: 'i64.atomic.rmw16_u.sub', 43: 'i64.atomic.rmw32_u.sub', 44: 'i32.atomic.rmw.and', 45: 'i64.atomic.rmw.and', 46: 'i32.atomic.rmw8_u.and', 47: 'i32.atomic.rmw16_u.and', 48: 'i64.atomic.rmw8_u.and', 49: 'i64.atomic.rmw16_u.and', 50: 'i64.atomic.rmw32_u.and', 51: 'i32.atomic.rmw.or', 52: 'i64.atomic.rmw.or', 53: 'i32.atomic.rmw8_u.or', 54: 'i32.atomic.rmw16_u.or', 55: 'i64.atomic.rmw8_u.or', 56: 'i64.atomic.rmw16_u.or', 57: 'i64.atomic.rmw32_u.or', 58: 'i32.atomic.rmw.xor', 59: 'i64.atomic.rmw.xor', 60: 'i32.atomic.rmw8_u.xor', 61: 'i32.atomic.rmw16_u.xor', 62: 'i64.atomic.rmw8_u.xor', 63: 'i64.atomic.rmw16_u.xor', 64: 'i64.atomic.rmw32_u.xor', 65: 'i32.atomic.rmw.xchg', 66: 'i64.atomic.rmw.xchg', 67: 'i32.atomic.rmw8_u.xchg', 68: 'i32.atomic.rmw16_u.xchg', 69: 'i64.atomic.rmw8_u.xchg', 70: 'i64.atomic.rmw16_u.xchg', 71: 'i64.atomic.rmw32_u.xchg', 72: 'i32.atomic.rmw.cmpxchg', 73: 'i64.atomic.rmw.cmpxchg', 74: 'i32.atomic.rmw8_u.cmpxchg', 75: 'i32.atomic.rmw16_u.cmpxchg', 76: 'i64.atomic.rmw8_u.cmpxchg', 77: 'i64.atomic.rmw16_u.cmpxchg', 78: 'i64.atomic.rmw32_u.cmpxchg'}
+
+
 def decode(code: bytes) -> list[Instruction]:
     reader = Reader(code)
     instructions: list[Instruction] = []
@@ -269,7 +277,17 @@ def decode(code: bytes) -> list[Instruction]:
         opcode = reader.read_byte()
         name = OPCODES.get(opcode)
         operands: tuple = ()
-        if opcode == 0xFB:
+        if opcode == 0xFE:
+            sub = reader.read_u32_leb()
+            opcode = 0xFE00 + sub
+            name = _ATOMIC.get(sub)
+            if name is None:
+                raise WasmError(f"unknown atomic opcode {sub} at offset {offset}")
+            if sub == 3:
+                operands = (reader.read_byte(),)
+            else:
+                operands = (reader.read_u32_leb(), reader.read_u32_leb())
+        elif opcode == 0xFB:
             sub = reader.read_u32_leb()
             opcode = 0xFB00 + sub
             name = _GC.get(sub)
@@ -328,16 +346,25 @@ def decode(code: bytes) -> list[Instruction]:
                 operands = (reader.read_u32_leb(),)
         elif name is None:
             raise WasmError(f"unknown opcode 0x{opcode:02x} at offset {offset}")
-        elif opcode in (0x02, 0x03, 0x04):
+        elif opcode in (0x02, 0x03, 0x04, 0x06):
             operands = (reader.read_i64_leb(),)
-        elif opcode in (0x0C, 0x0D, 0x10, 0xD2) or 0x20 <= opcode <= 0x26:
+        elif opcode in (0x07, 0x08, 0x09, 0x0C, 0x0D, 0x10, 0x12, 0x18, 0xD2) or 0x20 <= opcode <= 0x26:
             operands = (reader.read_u32_leb(),)
         elif opcode == 0x0E:
             count = reader.read_u32_leb()
             targets = tuple(reader.read_u32_leb() for _ in range(count))
             operands = (targets, reader.read_u32_leb())
-        elif opcode == 0x11:
+        elif opcode in (0x11, 0x13):
             operands = (reader.read_u32_leb(), reader.read_u32_leb())
+        elif opcode == 0x1F:
+            blocktype = reader.read_i64_leb()
+            clauses = []
+            for _ in range(reader.read_u32_leb()):
+                kind = reader.read_byte()
+                tag = reader.read_u32_leb() if kind in (0, 1) else None
+                label = reader.read_u32_leb()
+                clauses.append((kind, tag, label))
+            operands = (blocktype, tuple(clauses))
         elif opcode == 0x1C:
             count = reader.read_u32_leb()
             names: list[str] = []
