@@ -12,6 +12,7 @@ import sys
 from typing import List, Optional, Sequence
 
 from wasm_decompiler import __version__
+from wasm_decompiler.decompile import decompile_function
 from wasm_decompiler.disasm import decode, format_instruction
 from wasm_decompiler.parser import WasmError, parse_module
 
@@ -72,11 +73,11 @@ def _render_instructions(code: bytes) -> List[str]:
     return lines
 
 
-def _render_function(module, index: int, import_count: int) -> List[str]:
+def _render_function(module, index: int, import_count: int, decompile: bool = False) -> List[str]:
     """Render one function (imported or local) as output lines."""
     lines: List[str] = []
     if index < import_count:
-        entry = module.imports[index]
+        entry = [e for e in module.imports if e.kind == 0][index]
         func_type = module.types[entry.type_index]
         params = func_type.params
         results = func_type.results
@@ -93,7 +94,11 @@ def _render_function(module, index: int, import_count: int) -> List[str]:
     lines.append(f"func {index} {name} {_format_signature(params, results)}")
     if local_names:
         lines.append(f"  locals: {', '.join(local_names)}")
-    lines.extend(_render_instructions(code))
+    if decompile and index >= import_count:
+        body = module.bodies[index - import_count]
+        lines.extend("  " + line for line in decompile_function(module, index, body))
+    else:
+        lines.extend(_render_instructions(code))
     return lines
 
 
@@ -101,6 +106,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     """Command line entry point for the wasm_decompiler tool."""
     argument_parser = argparse.ArgumentParser(prog="wasm_decompiler")
     argument_parser.add_argument("file", help="WebAssembly binary to read")
+    argument_parser.add_argument(
+        "-d",
+        "--decompile",
+        action="store_true",
+        help="decompile function bodies to straight-line pseudocode",
+    )
     argument_parser.add_argument(
         "--version", action="version", version=__version__
     )
@@ -123,7 +134,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    import_count = len(module.imports)
+    import_count = sum(1 for e in module.imports if e.kind == 0)
 
     for entry in module.imports:
         print(_render_import(entry))
@@ -131,9 +142,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for entry in module.exports:
         print(_render_export(entry))
 
-    for index in range(import_count + len(module.bodies)):
-        for line in _render_function(module, index, import_count):
-            print(line)
+    try:
+        for index in range(import_count + len(module.bodies)):
+            for line in _render_function(module, index, import_count, args.decompile):
+                print(line)
+    except WasmError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
     return 0
 

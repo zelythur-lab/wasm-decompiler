@@ -100,7 +100,8 @@ class CliTests(unittest.TestCase):
         with contextlib.redirect_stdout(buffer):
             return_code = main(["--version"])
         self.assertEqual(return_code, 0)
-        self.assertIn("0.1.0", buffer.getvalue())
+        from wasm_decompiler import __version__
+        self.assertIn(__version__, buffer.getvalue())
 
     def test_main_missing_file(self) -> None:
         buffer = io.StringIO()

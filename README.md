@@ -4,7 +4,7 @@ Work in progress.
 
 A lightweight, dependency-free WebAssembly binary reader and disassembler.
 The goal is readable pseudocode output rather than a fully optimizing
-decompiler. v0.1 provides a parser plus a disassembler only; there are no
+decompiler. v0.2 adds straight-line pseudocode recovery (`-d`); there are no
 external dependencies, only the Python standard library.
 
 ## Usage
@@ -15,7 +15,8 @@ Run from the repository root:
 
 Optional flag:
 
-    --version   show the version and exit
+    -d, --decompile   decompile bodies to straight-line pseudocode
+    --version         show the version and exit
 
 Output is written in a fixed order. First the imports, one per line:
 
@@ -57,9 +58,16 @@ exit with status 1, without a traceback.
       i32.add
       end
 
+    $ python3 -m wasm_decompiler -d add.wasm
+    export add = func 0
+    func 0 add (i32, i32) -> (i32)
+      return a + b;
+
+Control-flow instructions (block/loop/if/br) are not reconstructed yet;
+in decompile mode they print as `// unsupported: ...` comments.
+
 ## Roadmap
 
-- v0.2: linear instruction recovery in straight-line form
 - v0.3: control flow reconstruction (blocks, loops, if/else)
 
 ## Tests
