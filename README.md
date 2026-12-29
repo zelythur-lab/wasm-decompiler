@@ -4,7 +4,7 @@ Work in progress.
 
 A lightweight, dependency-free WebAssembly binary reader and disassembler.
 The goal is readable pseudocode output rather than a fully optimizing
-decompiler. v0.3 adds control-flow reconstruction (block/loop/if/else/br/br_table); there are no
+decompiler. v0.4 adds while-condition sugar and data-segment string annotations; there are no
 external dependencies, only the Python standard library.
 
 ## Usage
@@ -65,11 +65,14 @@ exit with status 1, without a traceback.
 
 Control flow is reconstructed with labeled blocks, `while (true)` loops,
 `if`/`else`, labeled `break`/`continue`, and `switch` for `br_table`.
-Block results are carried through `r<N>` variables.
+Block results are carried through `r<N>` variables. The common
+block+loop+exit-check shape is folded into a real `while (cond)` loop,
+and `i32.const` pointers into data segments are annotated with the
+string they point at, e.g. `1024 /* "hello" */`.
 
 ## Roadmap
 
-- v0.4: loop-condition sugar (while/for shapes), data-segment strings
+- v0.5: official test corpus, packaging
 
 ## Tests
 

@@ -332,7 +332,12 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             continue
 
         if name in ("i32.const", "i64.const"):
-            stack.push(str(ops[0]), 1)
+            text = str(ops[0])
+            if name == "i32.const":
+                found = _string_at(module, ops[0])
+                if found:
+                    text = f'{ops[0]} /* "{found}" */'
+            stack.push(text, 1)
             continue
 
         if name in ("f32.const", "f64.const"):
@@ -459,7 +464,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
     if stack.items and num_results > 0 and not frames:
         lines.append(f"return {stack.top_text};")
 
-    return lines
+    return _sugar_while(lines)
 
 
 if __name__ == "__main__":
@@ -477,3 +482,101 @@ if __name__ == "__main__":
     )
     for line in decompile_function(module, 0, body):
         print(line)
+
+
+def _string_at(module: Module, addr: int):
+    for offset, data in getattr(module, "data_segments", []):
+        if offset <= addr < offset + len(data):
+            chunk = data[addr - offset:]
+            run = []
+            for byte in chunk:
+                if 32 <= byte <= 126:
+                    run.append(chr(byte))
+                else:
+                    break
+            if len(run) >= 3:
+                return "".join(run).replace("\\", "\\\\").replace('"', '\\"')
+            return None
+    return None
+
+
+_NEGATE = {">": "<=", "<": ">=", ">=": "<", "<=": ">", "==": "!=", "!=": "=="}
+
+
+def _negate(cond: str) -> str:
+    depth = 0
+    i = 0
+    while i < len(cond):
+        ch = cond[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif depth == 0:
+            for op in (">=", "<=", "==", "!=", ">", "<"):
+                if cond.startswith(f" {op} ", i):
+                    left = cond[:i]
+                    right = cond[i + len(op) + 2:]
+                    return f"{left} {_NEGATE[op]} {right}"
+        i += 1
+    if cond.startswith("!"):
+        return cond[1:]
+    return f"!({cond})"
+
+
+def _sugar_while(lines: List[str]) -> List[str]:
+    import re
+
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(lines) - 3):
+            m0 = re.match(r"^( *)(L\d+): \{$", lines[i])
+            if not m0:
+                continue
+            indent, block_label = m0.group(1), m0.group(2)
+            m1 = re.match(rf"^{indent}  (L\d+): while \(true\) \{{$", lines[i + 1])
+            if not m1:
+                continue
+            loop_label = m1.group(1)
+            m2 = re.match(
+                rf"^{indent}    if \((.*)\) break {block_label};$", lines[i + 2]
+            )
+            if not m2:
+                continue
+            cond = m2.group(1)
+            # find matching close: continue (optional), loop }, block }
+            j = i + 3
+            body = []
+            ok = False
+            while j < len(lines):
+                if lines[j] == f"{indent}  }}":
+                    ok = j + 1 < len(lines) and lines[j + 1] == f"{indent}}}"
+                    break
+                body.append(lines[j])
+                j += 1
+            if not ok:
+                continue
+            if body and body[-1] == f"{indent}    continue {loop_label};":
+                body = body[:-1]
+            if any(
+                f"break {block_label}" in b or f"continue {loop_label}" in b
+                for b in body
+            ):
+                continue
+            dedented = [
+                b[4:] if b.startswith(indent + "    ") else b for b in body
+            ]
+            new = [f"{indent}while ({_negate(cond)}) {{"] + [
+                indent + "  " + b.lstrip() if b.strip() else b
+                for b in dedented
+            ] + [f"{indent}}}"]
+            # fix nested indentation: body lines already relative
+            new = [f"{indent}while ({_negate(cond)}) {{"]
+            for b in body:
+                new.append(b[2:] if b.startswith("  ") else b)
+            new.append(f"{indent}}}")
+            lines = lines[:i] + new + lines[j + 2:]
+            changed = True
+            break
+    return lines

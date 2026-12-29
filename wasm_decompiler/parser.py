@@ -129,6 +129,7 @@ class Module:
     function_names: Dict[int, str] = field(default_factory=dict)
     memory_min: int | None = None
     globals_count: int = 0
+    data_segments: List[tuple] = field(default_factory=list)
 
 
 def _read_valtype(reader: Reader) -> str:
@@ -282,9 +283,48 @@ def parse_module(data: bytes) -> Module:
             _parse_export_section(section_reader, module)
         elif section_id == 10:
             _parse_code_section(section_reader, module)
+        elif section_id == 11:
+            _parse_data_section(section_reader, module)
+        else:
+            continue  # unknown section: skip
         if not section_reader.eof:
             raise WasmError(
                 f"section {section_id} not fully consumed: "
                 f"{len(section_bytes) - section_reader.pos} byte(s) remain"
             )
     return module
+
+
+def _parse_data_section(reader: Reader, module: Module) -> None:
+    count = reader.read_u32_leb()
+    for _ in range(count):
+        flag = reader.read_u32_leb()
+        offset = None
+        if flag == 0:
+            offset = _read_offset_expr(reader)
+        elif flag == 1:
+            pass  # passive segment
+        elif flag == 2:
+            reader.read_u32_leb()  # memory index
+            offset = _read_offset_expr(reader)
+        else:
+            raise WasmError(f"unknown data segment flag {flag}")
+        size = reader.read_u32_leb()
+        data = reader.read_bytes(size)
+        if offset is not None:
+            module.data_segments.append((offset, data))
+
+
+def _read_offset_expr(reader: Reader):
+    offset = None
+    while True:
+        opcode = reader.read_byte()
+        if opcode == 0x0B:  # end
+            return offset
+        if opcode == 0x41:  # i32.const
+            offset = reader.read_i32_leb()
+        elif opcode == 0x23:  # global.get
+            reader.read_u32_leb()
+            offset = None
+        else:
+            raise WasmError(f"unsupported offset expr opcode 0x{opcode:02x}")

@@ -36,10 +36,8 @@ class ControlFlowTests(unittest.TestCase):
             params=("i32",),
             locals_=("i32", "i32"),
         )
-        self.assertIn("L0: {", lines)
-        self.assertIn("  L1: while (true) {", lines)
-        self.assertIn("    if (v1 > a) break L0;", lines)
-        self.assertIn("    continue L1;", lines)
+        self.assertIn("while (v1 <= a) {", lines)
+        self.assertIn("  v0 = v0 + v1;", lines)
         self.assertEqual(lines[-1], "return v0;")
 
     def test_block_br_value(self):
