@@ -51,9 +51,9 @@ class DecompileTests(unittest.TestCase):
     def test_tee(self):
         self.assertEqual(run("200020016a22030b"), ["return (v0 = a + b);"])
 
-    def test_block_unsupported(self):
+    def test_block_label(self):
         lines = run("024020000b0b")
-        self.assertTrue(lines[0].startswith("// unsupported: block"))
+        self.assertEqual(lines[0], "L0: {")
 
     def test_underflow(self):
         with self.assertRaises(WasmError):
