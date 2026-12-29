@@ -4,7 +4,7 @@ Work in progress.
 
 A lightweight, dependency-free WebAssembly binary reader and disassembler.
 The goal is readable pseudocode output rather than a fully optimizing
-decompiler. v0.6 adds SIMD (0xFD prefix) decoding and rendering, validated on clang -msimd128 output; there are no
+decompiler. v0.7 adds GC proposal support (struct/array types, 0xFB prefix) and a larger clang corpus; there are no
 external dependencies, only the Python standard library.
 
 ## Usage
@@ -72,7 +72,7 @@ string they point at, e.g. `1024 /* "hello" */`.
 
 ## Roadmap
 
-- v0.7: GC proposal, larger real-world binaries
+- v0.8: exceptions/threads proposals, CLI polish
 
 ## Tests
 

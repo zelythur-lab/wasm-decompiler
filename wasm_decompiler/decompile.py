@@ -487,6 +487,37 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             )
             continue
 
+        if name == "struct.new":
+            count = module.struct_fields.get(ops[0], 0)
+            args = [stack.pop(name) for _ in range(count)]
+            args.reverse()
+            atexts = [_paren(t, p, 1) for t, p in args]
+            stack.push(f"struct{ops[0]}({', '.join(atexts)})", 1)
+            continue
+
+        if name in ("struct.get", "struct.get_s", "struct.get_u"):
+            text, prec = stack.pop(name)
+            stack.push(f"{_paren(text, prec, 1)}.field{ops[1]}", 1)
+            continue
+
+        if name == "struct.set":
+            vtext, vprec = stack.pop(name)
+            otext, oprec = stack.pop(name)
+            emit(f"{_paren(otext, oprec, 1)}.field{ops[1]} = {_paren(vtext, vprec, 12)};")
+            continue
+
+        if name in ("array.new", "array.new_default", "array.get",
+                    "array.get_s", "array.get_u", "array.len",
+                    "ref.test", "ref.cast", "ref.i31",
+                    "i31.get_s", "i31.get_u"):
+            arity = 2 if name in ("array.new", "array.get", "array.get_s",
+                                   "array.get_u") else 1
+            args = [stack.pop(name) for _ in range(arity)]
+            args.reverse()
+            atexts = [_paren(t, p, 1) for t, p in args]
+            stack.push(f"{name}({', '.join(atexts)})", 1)
+            continue
+
         emit(f"// unsupported: {name} {_fmt_ops(ops)}")
         del stack.items[frames[-1].base if frames else 0:]
 

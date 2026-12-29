@@ -247,6 +247,19 @@ _SIMD = {
     174: "i32x4.add", 230: "f32x4.mul",
 }
 
+_GC = {
+    0: "struct.new", 1: "struct.new_default", 2: "struct.get",
+    3: "struct.get_s", 4: "struct.get_u", 5: "struct.set",
+    6: "array.new", 7: "array.new_default", 8: "array.new_fixed",
+    9: "array.new_data", 10: "array.new_elem", 11: "array.get",
+    12: "array.get_s", 13: "array.get_u", 14: "array.set",
+    15: "array.len", 16: "array.fill", 17: "array.copy",
+    18: "array.init_data", 19: "array.init_elem", 20: "ref.test",
+    21: "ref.cast", 22: "br_on_cast", 23: "br_on_cast_fail",
+    26: "any.convert_extern", 27: "extern.convert_any",
+    28: "ref.i31", 29: "i31.get_s", 30: "i31.get_u",
+}
+
 
 def decode(code: bytes) -> list[Instruction]:
     reader = Reader(code)
@@ -256,7 +269,26 @@ def decode(code: bytes) -> list[Instruction]:
         opcode = reader.read_byte()
         name = OPCODES.get(opcode)
         operands: tuple = ()
-        if opcode == 0xFD:
+        if opcode == 0xFB:
+            sub = reader.read_u32_leb()
+            opcode = 0xFB00 + sub
+            name = _GC.get(sub)
+            if name is None:
+                raise WasmError(f"unknown GC opcode {sub} at offset {offset}")
+            if sub in (0, 1, 6, 7, 11, 12, 13, 14, 16):
+                operands = (reader.read_u32_leb(),)
+            elif sub in (2, 3, 4, 5, 8, 9, 10, 17, 18, 19):
+                operands = (reader.read_u32_leb(), reader.read_u32_leb())
+            elif sub in (20, 21):
+                operands = (reader.read_i64_leb(),)
+            elif sub in (22, 23):
+                operands = (
+                    reader.read_byte(),
+                    reader.read_u32_leb(),
+                    reader.read_i64_leb(),
+                    reader.read_i64_leb(),
+                )
+        elif opcode == 0xFD:
             sub = reader.read_u32_leb()
             opcode = 0xFD00 + sub
             name = _SIMD.get(sub, f"simd.op{sub}")

@@ -130,10 +130,32 @@ class Module:
     memory_min: int | None = None
     globals_count: int = 0
     data_segments: List[tuple] = field(default_factory=list)
+    struct_fields: Dict[int, int] = field(default_factory=dict)
+
+
+_HEAP_TYPES = {
+    -16: "func", -17: "extern", -18: "any", -19: "eq", -20: "i31",
+    -21: "struct", -22: "array", -23: "none", -24: "nofunc",
+    -25: "noextern", -26: "exn", -27: "noexn",
+}
+
+
+def _read_heap_type(reader: Reader) -> str:
+    value = reader.read_i64_leb()
+    if value >= 0:
+        return str(value)
+    return _HEAP_TYPES.get(value, f"heap{value}")
 
 
 def _read_valtype(reader: Reader) -> str:
     code = reader.read_byte()
+    if code in (0x64, 0x63):  # ref / ref null
+        heap = _read_heap_type(reader)
+        return f"(ref {heap})" if code == 0x64 else f"(ref null {heap})"
+    if code == 0x78:
+        return "i8"
+    if code == 0x77:
+        return "i16"
     if code not in VALTYPES:
         raise WasmError(f"unknown valtype 0x{code:02x}")
     return VALTYPES[code]
@@ -147,19 +169,42 @@ def _read_limits(reader: Reader) -> int:
     return minimum
 
 
-def _parse_type_section(reader: Reader) -> List[FuncType]:
+def _parse_type_section(reader: Reader, module: Module) -> None:
     count = reader.read_u32_leb()
-    types: List[FuncType] = []
     for _ in range(count):
+        _parse_type_entry(reader, module)
+
+
+def _parse_type_entry(reader: Reader, module: Module) -> None:
+    form = reader.read_byte()
+    if form == 0x4E:  # rec group
+        for _ in range(reader.read_u32_leb()):
+            _parse_type_entry(reader, module)
+        return
+    if form in (0x50, 0x4F):  # sub / sub final
+        for _ in range(reader.read_u32_leb()):
+            reader.read_u32_leb()  # supertype index
         form = reader.read_byte()
-        if form != 0x60:
-            raise WasmError(f"expected func type form 0x60, got 0x{form:02x}")
-        param_count = reader.read_u32_leb()
-        params = [_read_valtype(reader) for _ in range(param_count)]
-        result_count = reader.read_u32_leb()
-        results = [_read_valtype(reader) for _ in range(result_count)]
-        types.append(FuncType(params, results))
-    return types
+    index = len(module.types)
+    if form == 0x60:  # func
+        params = [_read_valtype(reader) for _ in range(reader.read_u32_leb())]
+        results = [_read_valtype(reader) for _ in range(reader.read_u32_leb())]
+        module.types.append(FuncType(params, results))
+    elif form == 0x5F:  # struct
+        fields = reader.read_u32_leb()
+        for _ in range(fields):
+            _read_valtype(reader)
+            reader.read_byte()  # mutability
+        module.struct_fields[index] = fields
+        module.types.append(FuncType([], []))
+    elif form == 0x5E:  # array
+        _read_valtype(reader)
+        reader.read_byte()
+        module.types.append(FuncType([], []))
+    else:
+        raise WasmError(f"unknown type form 0x{form:02x}")
+
+
 def _parse_import_section(reader: Reader, module: Module) -> None:
     count = reader.read_u32_leb()
     for _ in range(count):
@@ -268,7 +313,7 @@ def parse_module(data: bytes) -> Module:
         if section_id == 0:
             _parse_name_section(section_reader, module)
         elif section_id == 1:
-            module.types.extend(_parse_type_section(section_reader))
+            _parse_type_section(section_reader, module)
         elif section_id == 2:
             _parse_import_section(section_reader, module)
         elif section_id == 3:
