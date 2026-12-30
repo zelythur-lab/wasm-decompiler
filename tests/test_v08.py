@@ -59,7 +59,7 @@ class ExceptionTests(unittest.TestCase):
         self.assertEqual(module.tags, [1])
         lines = decompile_function(module, 0, module.bodies[0])
         self.assertTrue(any("try" in line and "tag0" in line for line in lines))
-        self.assertIn("    throw tag0;", lines)
+        self.assertIn("    throw tag0(42);", lines)
 
 
 class CliTests(unittest.TestCase):

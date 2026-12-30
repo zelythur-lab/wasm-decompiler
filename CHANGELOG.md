@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.6.0
+
+- Fixed the remaining stack-underflow functions in Dart DevTools and
+  CanvasKit: `return` now pops exactly the function's result count
+  instead of eating a value carried across an enclosing block
+- Dead-code tracking reworked around alternate exits: code after an
+  `if`/`block` whose body returns is live again when the condition
+  can be false or a branch targets the block, and a branch to an
+  outer block correctly skips the inner tail
+- `throw` shows its tag arguments; multi-value `return` and
+  multi-value block branches render as tuples; `v128.andnot` handled
+- All seven real-world binaries (webp_codec, openjpeg, qcms, jbig2,
+  Dart DevTools, CanvasKit, Perfetto trace_processor; 56118
+  functions total) now decompile with zero unsupported and zero
+  errors
+
+
 ## 1.5.0
 
 - WasmGC real-world test: Dart DevTools main.dart.wasm (36647
