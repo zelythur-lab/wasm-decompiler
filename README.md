@@ -94,7 +94,8 @@ syntax the available WABT build cannot assemble yet.
 This is a readability tool, not an optimizing decompiler:
 
 - Output is pseudocode for reading, not recompilable source
-- Block results travel through `r<N>` variables; some loop shapes stay as
+- Multi-exit block results travel through `r<N>` variables (single-exit
+  ones are inlined); some loop shapes stay as
   `while (true)` with labeled breaks instead of folding to `while (cond)`
 - Rare proposal opcodes outside the lists above print as
   `// unsupported: ...` comments instead of failing

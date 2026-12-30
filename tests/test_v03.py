@@ -43,7 +43,7 @@ class ControlFlowTests(unittest.TestCase):
     def test_block_br_value(self):
         self.assertEqual(
             run("027f20000c000b0b"),
-            ["i32 r0;", "L0: {", "  r0 = a;", "  break L0;", "}", "return r0;"],
+            ["L0: {", "  break L0;", "}", "return a;"],
         )
 
     def test_br_table_switch(self):

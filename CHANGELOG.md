@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+
+- Block-result `r<N>` variables are inlined when assigned once and
+  used once (multi-exit and multi-value results keep theirs, as they
+  must). On the spec suite this halves result assignments
+  (1048 -> 525) and cuts declarations by more than half
+
 ## 1.7.0
 
 - Official spec test suite wired up (`tools/spec_corpus.py` +

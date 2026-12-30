@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import List
 
 from wasm_decompiler.disasm import decode
@@ -1014,7 +1015,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             and not frames[0].dead:
         lines.append(return_text(peek_results()))
 
-    return _sugar_while(lines)
+    return _eliminate_result_vars(_sugar_while(lines))
 
 
 if __name__ == "__main__":
@@ -1072,6 +1073,82 @@ def _negate(cond: str) -> str:
     if cond.startswith("!"):
         return cond[1:]
     return f"!({cond})"
+
+
+_ASSIGN_RE = re.compile(r"^(\s*)(r\d+) = (.+);$")
+_DECL_RE = re.compile(
+    r"^\s*(?:i32|i64|f32|f64|v128|\w+ref|\(ref[^)]*\)) (r\d+);$")
+_ATOM_RE = re.compile(
+    r"^(?:[A-Za-z_][\w.]*(?:\(.*\))?(?:\[\d+\])?|-?\d[\w.]*|null)$")
+
+
+def _eliminate_result_vars(lines: List[str]) -> List[str]:
+    """Inline r<N> block-result variables that are assigned once,
+    used once, and whose use follows the assignment with only
+    closing braces in between (so evaluation order cannot change).
+    Multi-exit and multi-value results keep their variable."""
+    changed = True
+    while changed:
+        changed = False
+        # Drop declarations of result vars nothing references.
+        for index, line in enumerate(lines):
+            match = _DECL_RE.match(line)
+            if match and not any(
+                    re.search(rf"\b{match.group(1)}\b", other)
+                    for i, other in enumerate(lines) if i != index):
+                del lines[index]
+                changed = True
+                break
+        if changed:
+            continue
+        assigns = {}
+        for index, line in enumerate(lines):
+            match = _ASSIGN_RE.match(line)
+            if match:
+                assigns.setdefault(match.group(2), []).append(
+                    (index, match.group(3)))
+        for var, sites in assigns.items():
+            if len(sites) != 1:
+                continue
+            assign_index, expr = sites[0]
+            if expr.startswith("(") and ", " in expr:
+                continue  # multi-value tuple result
+            use_re = re.compile(rf"\b{var}\b")
+            uses = [(i, len(use_re.findall(line)))
+                    for i, line in enumerate(lines)
+                    if i != assign_index and use_re.search(line)
+                    and not _DECL_RE.match(line)]
+            if sum(count for _i, count in uses) != 1:
+                continue
+            use_index = uses[0][0]
+            if use_index < assign_index:
+                continue
+            between = lines[assign_index + 1:use_index]
+            if any(line.strip() != "}"
+                   and not re.match(r"^(?:break|continue) L\d+;$",
+                                    line.strip())
+                   for line in between):
+                # A plain value (number, null, or a variable that is
+                # not reassigned in between) can move across other
+                # statements; anything with possible side effects
+                # cannot.
+                if not re.match(r"^(?:-?\d[\w.]*|null|[A-Za-z_]\w*)$",
+                                expr):
+                    continue
+                if re.match(r"^[A-Za-z_]\w*$", expr) and any(
+                        re.match(rf"^\s*{expr} = ", line)
+                        for line in between):
+                    continue
+            replacement = expr if _ATOM_RE.match(expr) else f"({expr})"
+            lines[use_index] = use_re.sub(replacement, lines[use_index],
+                                          count=1)
+            del lines[assign_index]
+            lines = [line for line in lines
+                     if not (_DECL_RE.match(line)
+                             and _DECL_RE.match(line).group(1) == var)]
+            changed = True
+            break
+    return lines
 
 
 def _sugar_while(lines: List[str]) -> List[str]:
