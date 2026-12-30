@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0
+
+- SIMD opcode table completed for comparisons, v128 bitwise ops and
+  per-shape arithmetic (116 more opcodes named, verified against clang
+  intrinsics); unknown SIMD opcodes no longer cascade into stack
+  underflow
+- Fixed void function calls being dropped from pseudocode
+  (`log_i32(a);` now appears)
+- Found by stress-testing stress.c with -mrelaxed-simd -msimd128 and an
+  imported-function sample; both now in the test corpus
+
 ## 1.1.0
 
 - Stress corpus: larger clang sample (structs, function pointers, floats,

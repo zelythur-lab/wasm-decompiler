@@ -368,6 +368,41 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             stack.push(repr(ops[0]), 1)
             continue
 
+        if name.startswith("simd.op"):
+            # Unknown SIMD opcode: most are binary; keep the stack balanced
+            # instead of clearing it and cascading into underflow.
+            rtext, rprec = stack.pop(name)
+            ltext, lprec = stack.pop(name)
+            stack.push(
+                f"{name}({_paren(ltext, lprec, 1)}, {_paren(rtext, rprec, 1)})",
+                1,
+            )
+            continue
+
+        if name == "v128.bitselect":
+            args = [stack.pop(name) for _ in range(3)]
+            args.reverse()
+            atexts = [_paren(t, p, 1) for t, p in args]
+            stack.push(f"v128.bitselect({', '.join(atexts)})", 1)
+            continue
+
+        if base in ("not", "any_true", "all_true", "bitmask", "popcnt",
+                    "sqrt") and ("x" in name.split(".")[0]
+                                 or name.startswith("v128.")):
+            text, prec = stack.pop(name)
+            stack.push(f"{name}({_paren(text, prec, 1)})", 1)
+            continue
+
+        if base in ("andnot", "pmin", "pmax", "min_s", "min_u", "max_s",
+                    "max_u") and "x" in name.split(".")[0]:
+            rtext, rprec = stack.pop(name)
+            ltext, lprec = stack.pop(name)
+            stack.push(
+                f"{name}({_paren(ltext, lprec, 1)}, {_paren(rtext, rprec, 1)})",
+                1,
+            )
+            continue
+
         if base in _BINARY and ".atomic." not in name:
             op, prec = _BINARY[base]
             rtext, rprec = stack.pop(name)
@@ -397,7 +432,10 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             args: List[tuple[str, int]] = [stack.pop(name) for _ in range(count)]
             args.reverse()
             atexts = [_paren(t, p, 1) for t, p in args]
-            stack.push(f"{fname}({', '.join(atexts)})", 1)
+            if _num_results(module, ti) == 0:
+                emit(f"{fname}({', '.join(atexts)});")
+            else:
+                stack.push(f"{fname}({', '.join(atexts)})", 1)
             continue
 
         if name == "call_indirect":
@@ -407,12 +445,15 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             args = [stack.pop(name) for _ in range(count)]
             args.reverse()
             atexts = [_paren(t, p, 1) for t, p in args]
-            stack.push(
+            call_text = (
                 f"call_indirect({_paren(itext, iprec, 1)}"
                 + (f", {', '.join(atexts)}" if atexts else "")
-                + ")",
-                1,
+                + ")"
             )
+            if _num_results(module, ti) == 0:
+                emit(f"{call_text};")
+            else:
+                stack.push(call_text, 1)
             continue
 
         if base == "load" or base.startswith("load"):
