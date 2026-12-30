@@ -159,6 +159,7 @@ class _Frame:
         self.base = base
         self.dead = False
         self.dead_depth = 0
+        self.dead_propagate = False
 
 
 def decompile_function(module: Module, func_index: int, body) -> List[str]:
@@ -205,6 +206,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
                 continue
             if name == "else" and frames[-1].dead_depth == 0:
                 frames[-1].dead = False
+                frames[-1].dead_propagate = False
                 del stack.items[frames[-1].base:]
                 emit("} else {", dedent=1)
                 continue
@@ -279,6 +281,10 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             emit("}")
             if frame.result_var:
                 stack.push(frame.result_var, 1)
+            if frame.dead_propagate and frames:
+                frames[-1].dead = True
+                frames[-1].dead_depth = 0
+                frames[-1].dead_propagate = True
             continue
 
         if name == "br":
@@ -293,6 +299,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             if frames:
                 frames[-1].dead = True
                 frames[-1].dead_depth = 0
+                frames[-1].dead_propagate = ops[0] > 0
             continue
 
         if name == "br_if":
@@ -322,6 +329,8 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             if frames:
                 frames[-1].dead = True
                 frames[-1].dead_depth = 0
+                frames[-1].dead_propagate = any(
+                    d > 0 for d in (*targets, default))
             continue
 
         if name == "nop":
@@ -386,15 +395,18 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             stack.push(f"v128.bitselect({', '.join(atexts)})", 1)
             continue
 
-        if base in ("not", "any_true", "all_true", "bitmask", "popcnt",
-                    "sqrt") and ("x" in name.split(".")[0]
-                                 or name.startswith("v128.")):
+        if (base in ("not", "any_true", "all_true", "bitmask", "popcnt",
+                     "sqrt", "ceil", "floor", "trunc", "nearest")
+                or base.startswith(("extend_", "extadd_", "trunc_sat_",
+                                    "convert_"))) and (
+                "x" in name.split(".")[0] or name.startswith("v128.")):
             text, prec = stack.pop(name)
             stack.push(f"{name}({_paren(text, prec, 1)})", 1)
             continue
 
-        if base in ("andnot", "pmin", "pmax", "min_s", "min_u", "max_s",
-                    "max_u") and "x" in name.split(".")[0]:
+        if (base in ("andnot", "pmin", "pmax", "min_s", "min_u", "max_s",
+                     "max_u") or base.startswith("narrow_")) and (
+                "x" in name.split(".")[0]):
             rtext, rprec = stack.pop(name)
             ltext, lprec = stack.pop(name)
             stack.push(
@@ -456,6 +468,30 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
                 stack.push(call_text, 1)
             continue
 
+        if base.startswith("load") and base.endswith("_lane"):
+            vtext, vprec = stack.pop(name)
+            atext, aprec = stack.pop(name)
+            stack.push(
+                f"{name}({_paren(atext, aprec, 1)}, "
+                f"{_paren(vtext, vprec, 1)}, {ops[2]})",
+                1,
+            )
+            continue
+
+        if base.startswith("store") and base.endswith("_lane"):
+            vtext, vprec = stack.pop(name)
+            atext, aprec = stack.pop(name)
+            emit(
+                f"{name}({_paren(atext, aprec, 1)}, "
+                f"{_paren(vtext, vprec, 1)}, {ops[2]});"
+            )
+            continue
+
+        if base in ("promote_low_f32x4", "demote_f64x2_zero"):
+            text, prec = stack.pop(name)
+            stack.push(f"{name}({_paren(text, prec, 1)})", 1)
+            continue
+
         if base == "load" or base.startswith("load"):
             offset = ops[1]
             addr_text, addr_prec = stack.pop(name)
@@ -514,6 +550,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             if frames:
                 frames[-1].dead = True
                 frames[-1].dead_depth = 0
+                frames[-1].dead_propagate = True
                 continue
             break
 
@@ -536,7 +573,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             stack.push("v128_const(" + ", ".join(str(b) for b in ops[0]) + ")", 1)
             continue
 
-        if base in ("splat", "extract_lane") or name.endswith("_splat"):
+        if base == "splat" or base.startswith("extract_lane") or name.endswith("_splat"):
             text, prec = stack.pop(name)
             suffix = f", {ops[0]}" if ops else ""
             stack.push(f"{name}({_paren(text, prec, 1)}{suffix})", 1)
@@ -588,6 +625,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             if frames:
                 frames[-1].dead = True
                 frames[-1].dead_depth = 0
+                frames[-1].dead_propagate = True
             continue
 
         if name == "throw_ref":
@@ -596,6 +634,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             if frames:
                 frames[-1].dead = True
                 frames[-1].dead_depth = 0
+                frames[-1].dead_propagate = True
             continue
 
         if ".atomic.rmw" in name or name in (

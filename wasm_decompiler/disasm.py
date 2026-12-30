@@ -279,6 +279,23 @@ _SIMD = {
     235: "f32x4.pmax", 236: "f64x2.abs", 237: "f64x2.neg", 239: "f64x2.sqrt",
     240: "f64x2.add", 241: "f64x2.sub", 242: "f64x2.mul", 243: "f64x2.div",
     244: "f64x2.min", 245: "f64x2.max", 246: "f64x2.pmin", 247: "f64x2.pmax",
+    101: "i8x16.narrow_i16x8_s", 102: "i8x16.narrow_i16x8_u", 103: "f32x4.ceil",
+    104: "f32x4.floor", 105: "f32x4.trunc", 106: "f32x4.nearest",
+    107: "i8x16.shl", 108: "i8x16.shr_s", 109: "i8x16.shr_u",
+    116: "f64x2.ceil", 117: "f64x2.floor", 122: "f64x2.trunc",
+    124: "i16x8.extadd_pairwise_i8x16_s", 125: "i16x8.extadd_pairwise_i8x16_u", 126: "i32x4.extadd_pairwise_i16x8_s",
+    127: "i32x4.extadd_pairwise_i16x8_u", 133: "i16x8.narrow_i32x4_s", 134: "i16x8.narrow_i32x4_u",
+    135: "i16x8.extend_low_i8x16_s", 136: "i16x8.extend_high_i8x16_s", 137: "i16x8.extend_low_i8x16_u",
+    138: "i16x8.extend_high_i8x16_u", 139: "i16x8.shl", 140: "i16x8.shr_s",
+    141: "i16x8.shr_u", 148: "f64x2.nearest", 165: "i32x4.narrow_i64x2_s",
+    166: "i32x4.narrow_i64x2_u", 167: "i32x4.extend_low_i16x8_s", 168: "i32x4.extend_high_i16x8_s",
+    169: "i32x4.extend_low_i16x8_u", 170: "i32x4.extend_high_i16x8_u", 171: "i32x4.shl",
+    172: "i32x4.shr_s", 173: "i32x4.shr_u", 199: "i64x2.extend_low_i32x4_s",
+    200: "i64x2.extend_high_i32x4_s", 201: "i64x2.extend_low_i32x4_u", 202: "i64x2.extend_high_i32x4_u",
+    203: "i64x2.shl", 204: "i64x2.shr_s", 205: "i64x2.shr_u",
+    248: "i32x4.trunc_sat_f32x4_s", 249: "i32x4.trunc_sat_f32x4_u", 250: "f32x4.convert_i32x4_s",
+    251: "f32x4.convert_i32x4_u", 252: "i32x4.trunc_sat_f64x2_s_zero", 253: "i32x4.trunc_sat_f64x2_u_zero",
+    254: "f64x2.convert_low_i32x4_s", 255: "f64x2.convert_low_i32x4_u",
 }
 
 _GC = {

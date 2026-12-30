@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0
+
+- Real-world stress test: webp_codec, jbig2, openjpeg and qcms .wasm
+  binaries (1083 functions total) now decompile with zero unsupported
+  and zero errors
+- SIMD table: narrow/extend/extadd/shift/conversion opcodes named
+  (50 more); extract_lane_s/_u, load/store lane and
+  promote/demote handled with correct arity
+- Fixed dead-code tracking: unreachable code after a branch to an
+  outer block no longer resumes with a wrong stack
+
 ## 1.3.0
 
 - Tag imports parse (C++ -fwasm-exceptions modules no longer fail with
