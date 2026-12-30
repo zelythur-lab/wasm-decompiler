@@ -151,15 +151,16 @@ _BLOCKTYPE_RESULTS = {-1: "i32", -2: "i64", -3: "f32", -4: "f64", -5: "v128"}
 
 
 class _Frame:
-    def __init__(self, kind, label, result_type, base):
+    def __init__(self, kind, label, result_type, base, result_count=1):
         self.kind = kind
         self.label = label
         self.result_type = result_type
+        self.result_count = result_count if result_type else 0
         self.result_var = f"r{label[1:]}" if result_type else None
         self.base = base
         self.dead = False
         self.dead_depth = 0
-        self.dead_propagate = False
+        self.dead_levels = 0
 
 
 def decompile_function(module: Module, func_index: int, body) -> List[str]:
@@ -178,7 +179,9 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
     def emit(text: str, dedent: int = 0) -> None:
         lines.append("  " * max(0, len(frames) - dedent) + text)
 
-    def result_type_of(blocktype: int):
+    def result_type_of(blocktype):
+        if isinstance(blocktype, str):
+            return blocktype
         if blocktype == -64:
             return None
         if blocktype in _BLOCKTYPE_RESULTS:
@@ -206,11 +209,15 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
                 continue
             if name == "else" and frames[-1].dead_depth == 0:
                 frames[-1].dead = False
-                frames[-1].dead_propagate = False
+                frames[-1].dead_levels = 0
                 del stack.items[frames[-1].base:]
                 emit("} else {", dedent=1)
                 continue
-            if name == "end":
+            if name in ("catch", "catch_all") and frames[-1].dead_depth == 0:
+                frames[-1].dead = False
+                frames[-1].dead_levels = 0
+                # fall through to normal catch handling
+            elif name == "end":
                 if frames[-1].dead_depth > 0:
                     frames[-1].dead_depth -= 1
                     continue
@@ -225,7 +232,13 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
                 ctext, cprec = stack.pop(name)
                 cond = _paren(ctext, cprec, 11)
             rtype = result_type_of(ops[0])
-            frame = _Frame(name, f"L{counter}", rtype, len(stack.items))
+            rcount = 1
+            bparams = 0
+            if isinstance(ops[0], int) and ops[0] >= 0:
+                rcount = len(module.types[ops[0]].results)
+                bparams = len(module.types[ops[0]].params)
+            frame = _Frame(name, f"L{counter}", rtype,
+                           max(0, len(stack.items) - bparams), rcount)
             counter += 1
             if rtype:
                 emit(f"{rtype} {frame.result_var};")
@@ -256,6 +269,20 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             del stack.items[frame.base:]
             label = f"tag{ops[0]}" if name == "catch" else "all"
             emit(f"}} catch ({label}) {{", dedent=1)
+            if name == "catch" and ops[0] < len(module.tags):
+                count = len(module.types[module.tags[ops[0]]].params)
+            else:
+                count = 1
+            for _ in range(max(count, 1)):
+                stack.push("exn", 1)
+            continue
+
+        if name == "rethrow":
+            emit(f"rethrow {ops[0]};")
+            if frames:
+                frames[-1].dead = True
+                frames[-1].dead_depth = 0
+                frames[-1].dead_levels = 999
             continue
 
         if name == "else":
@@ -274,17 +301,28 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
                 break  # function end
             frame = frames[-1]
             if frame.result_var and len(stack.items) > frame.base:
-                text, _ = stack.pop(name)
-                emit(f"{frame.result_var} = {text};")
+                vals = [stack.pop(name) for _ in
+                        range(min(frame.result_count,
+                                  len(stack.items) - frame.base))]
+                vals.reverse()
+                if len(vals) == 1:
+                    emit(f"{frame.result_var} = {vals[0][0]};")
+                else:
+                    emit(f"{frame.result_var} = "
+                         f"({', '.join(v[0] for v in vals)});")
             del stack.items[frame.base:]
             frames.pop()
             emit("}")
             if frame.result_var:
-                stack.push(frame.result_var, 1)
-            if frame.dead_propagate and frames:
+                if frame.result_count == 1:
+                    stack.push(frame.result_var, 1)
+                else:
+                    for r in range(frame.result_count):
+                        stack.push(f"{frame.result_var}[{r}]", 1)
+            if frame.dead_levels > 0 and frames:
                 frames[-1].dead = True
                 frames[-1].dead_depth = 0
-                frames[-1].dead_propagate = True
+                frames[-1].dead_levels = frame.dead_levels - 1
             continue
 
         if name == "br":
@@ -299,7 +337,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             if frames:
                 frames[-1].dead = True
                 frames[-1].dead_depth = 0
-                frames[-1].dead_propagate = ops[0] > 0
+                frames[-1].dead_levels = max(ops[0] - 1, 0)
             continue
 
         if name == "br_if":
@@ -329,8 +367,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             if frames:
                 frames[-1].dead = True
                 frames[-1].dead_depth = 0
-                frames[-1].dead_propagate = any(
-                    d > 0 for d in (*targets, default))
+                frames[-1].dead_levels = max(min((*targets, default)) - 1, 0)
             continue
 
         if name == "nop":
@@ -444,10 +481,14 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             args: List[tuple[str, int]] = [stack.pop(name) for _ in range(count)]
             args.reverse()
             atexts = [_paren(t, p, 1) for t, p in args]
-            if _num_results(module, ti) == 0:
+            results = _num_results(module, ti)
+            if results == 0:
                 emit(f"{fname}({', '.join(atexts)});")
-            else:
+            elif results == 1:
                 stack.push(f"{fname}({', '.join(atexts)})", 1)
+            else:
+                for r in range(results):
+                    stack.push(f"{fname}({', '.join(atexts)})[{r}]", 1)
             continue
 
         if name == "call_indirect":
@@ -462,10 +503,14 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
                 + (f", {', '.join(atexts)}" if atexts else "")
                 + ")"
             )
-            if _num_results(module, ti) == 0:
+            results = _num_results(module, ti)
+            if results == 0:
                 emit(f"{call_text};")
-            else:
+            elif results == 1:
                 stack.push(call_text, 1)
+            else:
+                for r in range(results):
+                    stack.push(f"{call_text}[{r}]", 1)
             continue
 
         if base.startswith("load") and base.endswith("_lane"):
@@ -541,6 +586,63 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             stack.push(f"{cond} ? {v1} : {v2}", 11)
             continue
 
+        if name in ("call_ref", "return_call_ref"):
+            ti = ops[0]
+            count = _param_count(module, ti)
+            ftext, fprec = stack.pop(name)
+            args = [stack.pop(name) for _ in range(count)]
+            args.reverse()
+            atexts = [_paren(t, p, 1) for t, p in args]
+            call_text = f"{_paren(ftext, fprec, 1)}({', '.join(atexts)})"
+            if name == "return_call_ref":
+                emit(f"return {call_text};")
+                if frames:
+                    frames[-1].dead = True
+                    frames[-1].dead_depth = 0
+                    frames[-1].dead_levels = 999
+            elif _num_results(module, ti) == 0:
+                emit(f"{call_text};")
+            elif _num_results(module, ti) == 1:
+                stack.push(call_text, 1)
+            else:
+                for r in range(_num_results(module, ti)):
+                    stack.push(f"{call_text}[{r}]", 1)
+            continue
+
+        if name in ("array.new_data", "array.new_elem"):
+            ltext, lprec = stack.pop(name)
+            otext, oprec = stack.pop(name)
+            stack.push(
+                f"{name}({_paren(otext, oprec, 1)}, {_paren(ltext, lprec, 1)})",
+                1,
+            )
+            continue
+
+        if name in ("return_call", "return_call_indirect"):
+            if name == "return_call":
+                fi = ops[0]
+                ti = func_types[fi]
+                count = _param_count(module, ti)
+                fname = module.function_names.get(fi, f"func{fi}")
+                args = [stack.pop(name) for _ in range(count)]
+                args.reverse()
+                atexts = [_paren(t, p, 1) for t, p in args]
+                emit(f"return {fname}({', '.join(atexts)});")
+            else:
+                ti = ops[0]
+                count = _param_count(module, ti)
+                itext, iprec = stack.pop(name)
+                args = [stack.pop(name) for _ in range(count)]
+                args.reverse()
+                atexts = [_paren(t, p, 1) for t, p in args]
+                emit(f"return call_indirect({_paren(itext, iprec, 1)}"
+                     + (f", {', '.join(atexts)}" if atexts else "") + ");")
+            if frames:
+                frames[-1].dead = True
+                frames[-1].dead_depth = 0
+                frames[-1].dead_levels = 999
+            continue
+
         if name == "return":
             if stack.items:
                 text, prec = stack.pop(name)
@@ -550,7 +652,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             if frames:
                 frames[-1].dead = True
                 frames[-1].dead_depth = 0
-                frames[-1].dead_propagate = True
+                frames[-1].dead_levels = 999
                 continue
             break
 
@@ -620,12 +722,91 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             stack.push(f"{name}({', '.join(atexts)})", 1)
             continue
 
+        if name == "ref.null":
+            stack.push("null", 1)
+            continue
+
+        if name == "ref.func":
+            stack.push(f"func{ops[0]}", 1)
+            continue
+
+        if name in ("any.convert_extern", "extern.convert_any",
+                    "ref.as_non_null", "struct.new_default",
+                    "array.new_default"):
+            if name in ("struct.new_default", "array.new_default"):
+                stack.push(f"{name}({ops[0]})", 1)
+            else:
+                text, prec = stack.pop(name)
+                stack.push(f"{name}({_paren(text, prec, 1)})", 1)
+            continue
+
+        if name == "array.set":
+            vtext, vprec = stack.pop(name)
+            itext, iprec = stack.pop(name)
+            atext, aprec = stack.pop(name)
+            emit(f"{_paren(atext, aprec, 1)}[{_paren(itext, iprec, 11)}] = "
+                 f"{_paren(vtext, vprec, 12)};")
+            continue
+
+        if name == "array.new_fixed":
+            count = ops[1]
+            args = [stack.pop(name) for _ in range(count)]
+            args.reverse()
+            atexts = [_paren(t, p, 1) for t, p in args]
+            stack.push(f"array{ops[0]}({', '.join(atexts)})", 1)
+            continue
+
+        if name in ("array.copy", "array.fill", "array.init_data",
+                    "array.init_elem"):
+            arity = 5 if name == "array.copy" else 4
+            args = [stack.pop(name) for _ in range(arity)]
+            args.reverse()
+            atexts = [_paren(t, p, 1) for t, p in args]
+            emit(f"{name}({', '.join(atexts)});")
+            continue
+
+        if name in ("br_on_cast", "br_on_cast_fail"):
+            # ops: flags, label, src heap type, dst heap type; the ref
+            # stays on the stack on fallthrough either way.
+            target = branch_target(ops[1], name)
+            text = stack.top_text if stack.items else "?"
+            verb = "continue" if target.kind == "loop" else "break"
+            cond = f"ref.test({text}, {ops[3]})"
+            if name == "br_on_cast_fail":
+                cond = f"!{cond}"
+            emit(f"if ({cond}) {verb} {target.label};")
+            continue
+
+        if name == "ref.is_null":
+            text, prec = stack.pop(name)
+            stack.push(f"!{_paren(text, prec, 2)}", 2)
+            continue
+
+        if name == "ref.eq":
+            rtext, rprec = stack.pop(name)
+            ltext, lprec = stack.pop(name)
+            stack.push(
+                f"{_paren(ltext, lprec, 7)} == {_paren(rtext, rprec, 7)}", 7)
+            continue
+
+        if name in ("br_on_null", "br_on_non_null"):
+            target = branch_target(ops[0], name)
+            text = stack.top_text if stack.items else "?"
+            verb = "continue" if target.kind == "loop" else "break"
+            if name == "br_on_null":
+                emit(f"if (!{text}) {verb} {target.label};")
+            else:
+                emit(f"if ({text}) {verb} {target.label};")
+                if stack.items:
+                    stack.pop(name)
+            continue
+
         if name == "throw":
             emit(f"throw tag{ops[0]};")
             if frames:
                 frames[-1].dead = True
                 frames[-1].dead_depth = 0
-                frames[-1].dead_propagate = True
+                frames[-1].dead_levels = 999
             continue
 
         if name == "throw_ref":
@@ -634,7 +815,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             if frames:
                 frames[-1].dead = True
                 frames[-1].dead_depth = 0
-                frames[-1].dead_propagate = True
+                frames[-1].dead_levels = 999
             continue
 
         if ".atomic.rmw" in name or name in (

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0
+
+- WasmGC real-world test: Dart DevTools main.dart.wasm (36647
+  functions), CanvasKit (11911) and Perfetto trace_processor (6477)
+  decompile with zero unsupported; a handful of functions still hit
+  stack underflow
+- Abstract heap valtypes (structref, arrayref, noneref, ...), GC
+  global init expressions, ref.cast/test variants, br_on_cast(_fail),
+  call_ref/return_call_ref, array.set/new_data/new_elem, legacy
+  try/catch with tag parameters
+- Block types that are reference types, multi-value calls and blocks
+
 ## 1.4.0
 
 - Real-world stress test: webp_codec, jbig2, openjpeg and qcms .wasm

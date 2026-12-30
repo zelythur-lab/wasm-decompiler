@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from wasm_decompiler.parser import Reader, VALTYPES, WasmError
+from wasm_decompiler.parser import Reader, VALTYPES, WasmError, _read_valtype
 
 
 @dataclass
@@ -33,6 +33,8 @@ OPCODES = {
     0x10: "call",
     0x11: "call_indirect",
     0x12: "return_call",
+    0x14: "call_ref",
+    0x15: "return_call_ref",
     0x13: "return_call_indirect",
     0x18: "delegate",
     0x19: "catch_all",
@@ -205,7 +207,12 @@ OPCODES = {
     0xC3: "i64.extend16_s",
     0xC4: "i64.extend32_s",
     0xD0: "ref.null",
+    0xD1: "ref.is_null",
     0xD2: "ref.func",
+    0xD3: "ref.eq",
+    0xD4: "ref.as_non_null",
+    0xD5: "br_on_null",
+    0xD6: "br_on_non_null",
 }
 
 _PREFIX = {
@@ -306,7 +313,8 @@ _GC = {
     12: "array.get_s", 13: "array.get_u", 14: "array.set",
     15: "array.len", 16: "array.fill", 17: "array.copy",
     18: "array.init_data", 19: "array.init_elem", 20: "ref.test",
-    21: "ref.cast", 22: "br_on_cast", 23: "br_on_cast_fail",
+    21: "ref.cast", 22: "ref.cast", 23: "ref.cast", 24: "br_on_cast",
+    25: "br_on_cast_fail",
     26: "any.convert_extern", 27: "extern.convert_any",
     28: "ref.i31", 29: "i31.get_s", 30: "i31.get_u",
 }
@@ -343,9 +351,9 @@ def decode(code: bytes) -> list[Instruction]:
                 operands = (reader.read_u32_leb(),)
             elif sub in (2, 3, 4, 5, 8, 9, 10, 17, 18, 19):
                 operands = (reader.read_u32_leb(), reader.read_u32_leb())
-            elif sub in (20, 21):
+            elif sub in (20, 21, 22, 23):
                 operands = (reader.read_i64_leb(),)
-            elif sub in (22, 23):
+            elif sub in (24, 25):
                 operands = (
                     reader.read_byte(),
                     reader.read_u32_leb(),
@@ -393,8 +401,13 @@ def decode(code: bytes) -> list[Instruction]:
         elif name is None:
             raise WasmError(f"unknown opcode 0x{opcode:02x} at offset {offset}")
         elif opcode in (0x02, 0x03, 0x04, 0x06):
-            operands = (reader.read_i64_leb(),)
-        elif opcode in (0x07, 0x08, 0x09, 0x0C, 0x0D, 0x10, 0x12, 0x18, 0xD2) or 0x20 <= opcode <= 0x26:
+            peek = reader._data[reader.pos]
+            if peek in VALTYPES or peek in (0x64, 0x63, 0x6A, 0x6B, 0x6C,
+                                            0x6D, 0x6E, 0x71, 0x72, 0x73):
+                operands = (_read_valtype(reader),)
+            else:
+                operands = (reader.read_i64_leb(),)
+        elif opcode in (0x07, 0x08, 0x09, 0x0C, 0x0D, 0x10, 0x12, 0x18, 0xD2, 0xD5, 0xD6, 0x14, 0x15) or 0x20 <= opcode <= 0x26:
             operands = (reader.read_u32_leb(),)
         elif opcode == 0x0E:
             count = reader.read_u32_leb()
@@ -403,7 +416,12 @@ def decode(code: bytes) -> list[Instruction]:
         elif opcode in (0x11, 0x13):
             operands = (reader.read_u32_leb(), reader.read_u32_leb())
         elif opcode == 0x1F:
-            blocktype = reader.read_i64_leb()
+            peek = reader._data[reader.pos]
+            if peek in VALTYPES or peek in (0x64, 0x63, 0x6A, 0x6B, 0x6C,
+                                            0x6D, 0x6E, 0x71, 0x72, 0x73):
+                blocktype = _read_valtype(reader)
+            else:
+                blocktype = reader.read_i64_leb()
             clauses = []
             for _ in range(reader.read_u32_leb()):
                 kind = reader.read_byte()
@@ -415,12 +433,7 @@ def decode(code: bytes) -> list[Instruction]:
             count = reader.read_u32_leb()
             names: list[str] = []
             for _ in range(count):
-                vt = reader.read_byte()
-                if vt not in VALTYPES:
-                    raise WasmError(
-                        f"unknown valtype 0x{vt:02x} at offset {reader.pos - 1}"
-                    )
-                names.append(VALTYPES[vt])
+                names.append(_read_valtype(reader))
             operands = (tuple(names),)
         elif opcode == 0xD0:
             operands = (reader.read_i64_leb(),)

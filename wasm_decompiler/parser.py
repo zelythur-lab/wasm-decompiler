@@ -139,8 +139,8 @@ class Module:
 
 _HEAP_TYPES = {
     -16: "func", -17: "extern", -18: "any", -19: "eq", -20: "i31",
-    -21: "struct", -22: "array", -23: "none", -24: "nofunc",
-    -25: "noextern", -26: "exn", -27: "noexn",
+    -21: "struct", -22: "array", -15: "none", -13: "nofunc",
+    -14: "noextern", -24: "exn", -12: "noexn",
 }
 
 
@@ -160,6 +160,10 @@ def _read_valtype(reader: Reader) -> str:
         return "i8"
     if code == 0x77:
         return "i16"
+    # Abstract heap type shorthand: structref 0x6B, arrayref 0x6A, etc.
+    heap_name = _HEAP_TYPES.get(code - 128)
+    if heap_name is not None:
+        return f"{heap_name}ref"
     if code not in VALTYPES:
         raise WasmError(f"unknown valtype 0x{code:02x}")
     return VALTYPES[code]
@@ -280,6 +284,17 @@ def _skip_init_expr(reader: Reader) -> None:
                 reader.read_bytes(16)
             else:
                 raise WasmError("unsupported SIMD init expr")
+        elif opcode == 0xFB:  # GC init exprs
+            sub = reader.read_u32_leb()
+            if sub in (0, 1, 6, 7):  # struct/array new(_default)
+                reader.read_u32_leb()
+            elif sub == 8:  # array.new_fixed
+                reader.read_u32_leb()
+                reader.read_u32_leb()
+            elif sub in (26, 27, 28):  # convert / ref.i31
+                pass
+            else:
+                raise WasmError(f"unsupported GC init expr opcode {sub}")
         else:
             raise WasmError(f"unsupported init expr opcode 0x{opcode:02x}")
 
