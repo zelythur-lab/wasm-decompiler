@@ -17,10 +17,10 @@ def run(code, params=("i32",), results=("i32",)):
 
 class ReturnStackTests(unittest.TestCase):
     def test_void_return_keeps_carried_value(self):
-        # local.get 0; block; return; end; drop
+        # local.get 0; block; local.get 0; br_if 0; return; end; drop
         # The value under the block is carried across it for the drop;
         # a void return must not eat it (Dart/CanvasKit underflow).
-        lines = run("200002400f0b1a0b", results=())
+        lines = run("2000024020000d000f0b1a0b", results=())
         self.assertIn("  return;", lines)
         self.assertEqual(lines[-1], "a;")
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.7.0
+
+- Official spec test suite wired up (`tools/spec_corpus.py` +
+  `tools/wat2wasm.js`): extracts every module from the spec repo's
+  test/core, assembles with WABT, decompiles all functions.
+  2053 of 2283 modules assemble with the available WABT build;
+  all 7644 functions decompile with zero unsupported, zero errors
+  (4967 expected-invalid modules skipped)
+- Fixes found by the suite: branches to the function-level label
+  render as `return`; `if` block params reach the else branch;
+  try_table catch labels target enclosing frames; exnref and other
+  abstract ref block types; relaxed-simd opcodes 256-275 named with
+  correct arity; ref-typed global/table imports and memory64 limits
+  parse; exn heap type corrected to -23
+
 ## 1.6.0
 
 - Fixed the remaining stack-underflow functions in Dart DevTools and

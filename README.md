@@ -81,7 +81,13 @@ data segments are annotated with the string they reference:
 
 Validated against real clang wasm32 output (plain, `-msimd128`, `-matomics`)
 with zero unsupported instructions across the sample corpus in
-`tests/samples/`.
+`tests/samples/`, against seven real-world binaries (webp_codec, openjpeg,
+qcms, jbig2, Dart DevTools, CanvasKit, Perfetto trace_processor; 56,118
+functions, zero unsupported, zero errors), and against the official
+WebAssembly spec test suite (`tools/spec_corpus.py`): of 2,283 modules in
+`test/core`, 2,053 assemble with WABT and all 7,644 of their functions
+decompile with zero unsupported and zero errors. The remaining modules use
+syntax the available WABT build cannot assemble yet.
 
 ## Limitations
 

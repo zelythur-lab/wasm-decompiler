@@ -147,7 +147,13 @@ class _Stack:
         return self.items[-1][0]
 
 
-_BLOCKTYPE_RESULTS = {-1: "i32", -2: "i64", -3: "f32", -4: "f64", -5: "v128"}
+_BLOCKTYPE_RESULTS = {
+    -1: "i32", -2: "i64", -3: "f32", -4: "f64", -5: "v128",
+    -12: "nullexnref", -13: "nullfuncref", -14: "nullexternref",
+    -15: "nullref", -16: "funcref", -17: "externref", -18: "anyref",
+    -19: "eqref", -20: "i31ref", -21: "structref", -22: "arrayref",
+    -23: "exnref", -24: "stringref",
+}
 
 
 class _Frame:
@@ -169,6 +175,9 @@ class _Frame:
         # no such alternate exit exists.
         self.exit_reachable = kind == "if"
         self.dead_cleared = False
+        # Values carried into an `if` as block params: the else
+        # branch receives the same values the then branch did.
+        self.param_texts = []
 
 
 def decompile_function(module: Module, func_index: int, body) -> List[str]:
@@ -181,11 +190,30 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
     instructions = decode(code)
     stack = _Stack()
     lines: List[str] = []
-    frames: List[_Frame] = []
+    # The function body is an implicit outermost block: a branch to
+    # its depth is a return. It sits at the bottom of the frame
+    # stack and is never emitted as braces.
+    result_types = module.types[type_index].results
+    frames: List[_Frame] = [_Frame(
+        "func", "Lfunc", result_types[0] if result_types else None,
+        0, num_results)]
     counter = 0
 
     def emit(text: str, dedent: int = 0) -> None:
-        lines.append("  " * max(0, len(frames) - dedent) + text)
+        lines.append("  " * max(0, len(frames) - 1 - dedent) + text)
+
+    def return_text(vals) -> str:
+        if not vals:
+            return "return;"
+        if len(vals) == 1:
+            return f"return {_paren(vals[0][0], vals[0][1], 11)};"
+        return ("return ("
+                + ", ".join(_paren(t, p, 11) for t, p in vals) + ");")
+
+    def peek_results():
+        if not num_results:
+            return []
+        return list(stack.items[-num_results:])
 
     def result_type_of(blocktype):
         if isinstance(blocktype, str):
@@ -211,13 +239,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             target.exit_reachable = True
 
     def terminate() -> bool:
-        """Mark the rest of the current frame dead (return/throw/...).
-
-        Returns False when there is no enclosing frame, meaning the
-        rest of the function body is dead and scanning can stop.
-        """
-        if not frames:
-            return False
+        """Mark the rest of the current frame dead (return/throw/...)."""
         frames[-1].dead = True
         frames[-1].dead_depth = 0
         frames[-1].dead_levels = 999
@@ -241,6 +263,7 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
                 # now depends on the else-branch falling through.
                 frames[-1].exit_reachable = False
                 del stack.items[frames[-1].base:]
+                stack.items.extend(frames[-1].param_texts)
                 emit("} else {", dedent=1)
                 continue
             if name in ("catch", "catch_all") and frames[-1].dead_depth == 0:
@@ -253,6 +276,8 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
                 if frames[-1].dead_depth > 0:
                     frames[-1].dead_depth -= 1
                     continue
+                if frames[-1].kind == "func":
+                    break  # function end while dead
                 frames[-1].dead = False
                 frames[-1].dead_cleared = True
                 # fall through to normal end handling
@@ -272,21 +297,29 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
                 bparams = len(module.types[ops[0]].params)
             frame = _Frame(name, f"L{counter}", rtype,
                            max(0, len(stack.items) - bparams), rcount)
+            frame.param_texts = list(
+                stack.items[frame.base:frame.base + bparams])
             counter += 1
             if rtype:
                 emit(f"{rtype} {frame.result_var};")
             frames.append(frame)
             if name == "try_table" and len(ops) > 1 and ops[1]:
+                # Catch clause labels count enclosing frames only;
+                # the try_table itself is not depth 0 for its clauses.
                 for _kind, _tag, label in ops[1]:
-                    if label < len(frames):
-                        mark_exit(frames[-1 - label])
+                    if label + 1 < len(frames):
+                        mark_exit(frames[-2 - label])
             if name in ("try", "try_table"):
                 extra = ""
                 if name == "try_table" and len(ops) > 1 and ops[1]:
+                    def clause_text(clause):
+                        _kind, tag, label = clause
+                        target = frames[-2 - label].label \
+                            if label + 1 < len(frames) else f"L{label}"
+                        return f"tag{tag}->{target}" if tag is not None \
+                            else f"all->{target}"
                     extra = " /* catch: " + ", ".join(
-                        f"tag{tag}->L{label}" if tag is not None else f"all->L{label}"
-                        for _kind, tag, label in ops[1]
-                    ) + " */"
+                        clause_text(c) for c in ops[1]) + " */"
                 emit(f"{frame.label}: try {{{extra}", dedent=1)
             elif name == "block":
                 emit(f"{frame.label}: {{", dedent=1)
@@ -336,11 +369,12 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
                 text, _ = stack.pop(name)
                 emit(f"{frame.result_var} = {text};")
             del stack.items[frame.base:]
+            stack.items.extend(frame.param_texts)
             emit("} else {", dedent=1)
             continue
 
         if name == "end":
-            if not frames:
+            if len(frames) == 1:
                 break  # function end
             frame = frames[-1]
             was_dead = frame.dead or frame.dead_cleared
@@ -381,6 +415,10 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             mark_exit(target)
             if target.kind == "loop":
                 emit(f"continue {target.label};")
+            elif target.kind == "func":
+                vals = [stack.pop(name) for _ in range(num_results)]
+                vals.reverse()
+                emit(return_text(vals))
             else:
                 if target.result_var and stack.items:
                     vals = [stack.pop(name) for _ in
@@ -403,6 +441,9 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             mark_exit(target)
             ctext, cprec = stack.pop(name)
             cond = _paren(ctext, cprec, 11)
+            if target.kind == "func":
+                emit(f"if ({cond}) {return_text(peek_results())}")
+                continue
             if target.kind != "loop" and target.result_var and stack.items:
                 vals = [stack.pop(name) for _ in
                         range(min(target.result_count, len(stack.items)))]
@@ -426,12 +467,18 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             for case, depth in enumerate(targets):
                 target = branch_target(depth, name)
                 mark_exit(target)
-                verb = "continue" if target.kind == "loop" else "break"
-                emit(f"  case {case}: {verb} {target.label};")
+                if target.kind == "func":
+                    emit(f"  case {case}: {return_text(peek_results())}")
+                else:
+                    verb = "continue" if target.kind == "loop" else "break"
+                    emit(f"  case {case}: {verb} {target.label};")
             target = branch_target(default, name)
             mark_exit(target)
-            verb = "continue" if target.kind == "loop" else "break"
-            emit(f"  default: {verb} {target.label};")
+            if target.kind == "func":
+                emit(f"  default: {return_text(peek_results())}")
+            else:
+                verb = "continue" if target.kind == "loop" else "break"
+                emit(f"  default: {verb} {target.label};")
             emit("}")
             if frames:
                 frames[-1].dead = True
@@ -494,6 +541,21 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
                 f"{name}({_paren(ltext, lprec, 1)}, {_paren(rtext, rprec, 1)})",
                 1,
             )
+            continue
+
+        if "relaxed" in base:
+            if base.startswith("relaxed_trunc"):
+                arity = 1
+            elif base.startswith(("relaxed_madd", "relaxed_nmadd",
+                                  "relaxed_laneselect")) or \
+                    base.endswith("_add_s"):
+                arity = 3
+            else:
+                arity = 2
+            args = [stack.pop(name) for _ in range(arity)]
+            args.reverse()
+            atexts = [_paren(t, p, 1) for t, p in args]
+            stack.push(f"{name}({', '.join(atexts)})", 1)
             continue
 
         if name == "v128.bitselect":
@@ -843,11 +905,14 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             target = branch_target(ops[1], name)
             mark_exit(target)
             text = stack.top_text if stack.items else "?"
-            verb = "continue" if target.kind == "loop" else "break"
             cond = f"ref.test({text}, {ops[3]})"
             if name == "br_on_cast_fail":
                 cond = f"!{cond}"
-            emit(f"if ({cond}) {verb} {target.label};")
+            if target.kind == "func":
+                emit(f"if ({cond}) {return_text(peek_results())}")
+            else:
+                verb = "continue" if target.kind == "loop" else "break"
+                emit(f"if ({cond}) {verb} {target.label};")
             continue
 
         if name == "ref.is_null":
@@ -866,11 +931,15 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
             target = branch_target(ops[0], name)
             mark_exit(target)
             text = stack.top_text if stack.items else "?"
-            verb = "continue" if target.kind == "loop" else "break"
-            if name == "br_on_null":
-                emit(f"if (!{text}) {verb} {target.label};")
+            if target.kind == "func":
+                action = return_text(peek_results())
             else:
-                emit(f"if ({text}) {verb} {target.label};")
+                verb = "continue" if target.kind == "loop" else "break"
+                action = f"{verb} {target.label};"
+            if name == "br_on_null":
+                emit(f"if (!{text}) {action}")
+            else:
+                emit(f"if ({text}) {action}")
                 if stack.items:
                     stack.pop(name)
             continue
@@ -941,9 +1010,9 @@ def decompile_function(module: Module, func_index: int, body) -> List[str]:
         emit(f"// unsupported: {name} {_fmt_ops(ops)}")
         del stack.items[frames[-1].base if frames else 0:]
 
-    if stack.items and num_results > 0 and not frames:
-        text, prec = stack.items[-1]
-        lines.append(f"return {_paren(text, prec, 11)};")
+    if stack.items and num_results > 0 and len(frames) == 1 \
+            and not frames[0].dead:
+        lines.append(return_text(peek_results()))
 
     return _sugar_while(lines)
 

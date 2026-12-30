@@ -140,7 +140,7 @@ class Module:
 _HEAP_TYPES = {
     -16: "func", -17: "extern", -18: "any", -19: "eq", -20: "i31",
     -21: "struct", -22: "array", -15: "none", -13: "nofunc",
-    -14: "noextern", -24: "exn", -12: "noexn",
+    -14: "noextern", -23: "exn", -12: "noexn", -24: "string",
 }
 
 
@@ -171,9 +171,11 @@ def _read_valtype(reader: Reader) -> str:
 
 def _read_limits(reader: Reader) -> int:
     flags = reader.read_byte()
-    minimum = reader.read_u32_leb()
+    # Flag 0x04 marks 64-bit limits (memory64 / table64).
+    read = reader.read_u64_leb if flags & 0x04 else reader.read_u32_leb
+    minimum = read()
     if flags & 0x01:
-        reader.read_u32_leb()
+        read()
     return minimum
 
 
@@ -222,15 +224,15 @@ def _parse_import_section(reader: Reader, module: Module) -> None:
         if kind == 0:
             type_index = reader.read_u32_leb()
             module.imports.append(Import(mod, name, kind, type_index))
-        elif kind == 1:
-            reader.read_byte()
+        elif kind == 1:  # table: element ref type, then limits
+            _read_valtype(reader)
             _read_limits(reader)
         elif kind == 2:
             minimum = _read_limits(reader)
             if module.memory_min is None:
                 module.memory_min = minimum
-        elif kind == 3:
-            reader.read_byte()
+        elif kind == 3:  # global: value type, then mutability
+            _read_valtype(reader)
             reader.read_byte()
         elif kind == 4:  # tag (exceptions proposal)
             reader.read_byte()  # attribute
