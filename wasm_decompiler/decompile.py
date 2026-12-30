@@ -102,6 +102,10 @@ def _var_name(local_index: int, param_count: int) -> str:
 def _paren(text: str, prec: int, parent_prec: int) -> str:
     if prec > parent_prec:
         return f"({text})"
+    # Readability: `x - 48 & 255` is correct C but easy to misread;
+    # parenthesize arithmetic/comparison children of bitwise operators.
+    if 8 <= parent_prec <= 10 and 4 <= prec < parent_prec:
+        return f"({text})"
     return text
 
 

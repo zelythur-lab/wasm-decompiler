@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0
+
+- Stress corpus: larger clang sample (structs, function pointers, floats,
+  i64, switch, string parser; 17 functions) at -O0/-Os/-O2/-O3, all zero
+  unsupported
+- Readability: arithmetic children of bitwise operators are parenthesized,
+  e.g. `(v2 - 48) & 255` instead of `v2 - 48 & 255`
+
 ## 1.0.0
 
 - First public release
