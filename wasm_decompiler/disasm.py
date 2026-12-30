@@ -315,7 +315,7 @@ def decode(code: bytes) -> list[Instruction]:
             if sub == 3:
                 operands = (reader.read_byte(),)
             else:
-                operands = (reader.read_u32_leb(), reader.read_u32_leb())
+                operands = (reader.read_u32_leb(), reader.read_u64_leb())
         elif opcode == 0xFB:
             sub = reader.read_u32_leb()
             opcode = 0xFB00 + sub
@@ -340,13 +340,13 @@ def decode(code: bytes) -> list[Instruction]:
             opcode = 0xFD00 + sub
             name = _SIMD.get(sub, f"simd.op{sub}")
             if sub <= 11 or sub in (92, 93):
-                operands = (reader.read_u32_leb(), reader.read_u32_leb())
+                operands = (reader.read_u32_leb(), reader.read_u64_leb())
             elif sub in (12, 13):
                 operands = (tuple(reader.read_bytes(16)),)
             elif 21 <= sub <= 34:
                 operands = (reader.read_byte(),)
             elif 84 <= sub <= 91:
-                operands = (reader.read_u32_leb(), reader.read_u32_leb(), reader.read_byte())
+                operands = (reader.read_u32_leb(), reader.read_u64_leb(), reader.read_byte())
         elif opcode == 0xFC:
             sub = reader.read_u32_leb()
             opcode = 0xFC00 + sub
@@ -408,7 +408,7 @@ def decode(code: bytes) -> list[Instruction]:
         elif opcode == 0xD0:
             operands = (reader.read_i64_leb(),)
         elif 0x28 <= opcode <= 0x3E:
-            operands = (reader.read_u32_leb(), reader.read_u32_leb())
+            operands = (reader.read_u32_leb(), reader.read_u64_leb())
         elif opcode in (0x3F, 0x40):
             operands = (reader.read_byte(),)
         elif opcode == 0x41:

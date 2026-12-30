@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+- Tag imports parse (C++ -fwasm-exceptions modules no longer fail with
+  "unknown import kind 4")
+- memory64 support: i64 data-segment offsets, u64 memarg offsets, and
+  proper global init-expression parsing (wasm64 stress sample passes
+  with zero unsupported)
+
 ## 1.2.0
 
 - SIMD opcode table completed for comparisons, v128 bitwise ops and

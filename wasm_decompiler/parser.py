@@ -67,6 +67,9 @@ class Reader:
     def read_i64_leb(self) -> int:
         return self._read_leb(False, 64)
 
+    def read_u64_leb(self) -> int:
+        return self._read_leb(True, 64)
+
     def read_f32(self) -> float:
         try:
             return struct.unpack("<f", self.read_bytes(4))[0]
@@ -225,6 +228,11 @@ def _parse_import_section(reader: Reader, module: Module) -> None:
         elif kind == 3:
             reader.read_byte()
             reader.read_byte()
+        elif kind == 4:  # tag (exceptions proposal)
+            reader.read_byte()  # attribute
+            type_index = reader.read_u32_leb()
+            module.imports.append(Import(mod, name, kind, type_index))
+            module.tags.append(type_index)
         else:
             raise WasmError(f"unknown import kind {kind}")
 def _parse_function_section(reader: Reader, module: Module) -> None:
@@ -245,12 +253,35 @@ def _parse_global_section(reader: Reader, module: Module) -> None:
     count = reader.read_u32_leb()
     module.globals_count += count
     for _ in range(count):
-        reader.read_byte()
-        reader.read_byte()
-        while True:
-            opcode = reader.read_byte()
-            if opcode == 0x0B:
-                break
+        _read_valtype(reader)
+        reader.read_byte()  # mutability
+        _skip_init_expr(reader)
+
+
+def _skip_init_expr(reader: Reader) -> None:
+    while True:
+        opcode = reader.read_byte()
+        if opcode == 0x0B:  # end
+            return
+        if opcode == 0x41:  # i32.const
+            reader.read_i32_leb()
+        elif opcode == 0x42:  # i64.const
+            reader.read_i64_leb()
+        elif opcode == 0x43:  # f32.const
+            reader.read_bytes(4)
+        elif opcode == 0x44:  # f64.const
+            reader.read_bytes(8)
+        elif opcode in (0x23, 0xD2):  # global.get / ref.func
+            reader.read_u32_leb()
+        elif opcode == 0xD0:  # ref.null
+            _read_heap_type(reader)
+        elif opcode == 0xFD:  # v128.const
+            if reader.read_u32_leb() == 12:
+                reader.read_bytes(16)
+            else:
+                raise WasmError("unsupported SIMD init expr")
+        else:
+            raise WasmError(f"unsupported init expr opcode 0x{opcode:02x}")
 
 
 def _parse_export_section(reader: Reader, module: Module) -> None:
@@ -371,6 +402,8 @@ def _read_offset_expr(reader: Reader):
             return offset
         if opcode == 0x41:  # i32.const
             offset = reader.read_i32_leb()
+        elif opcode == 0x42:  # i64.const (memory64)
+            offset = reader.read_i64_leb()
         elif opcode == 0x23:  # global.get
             reader.read_u32_leb()
             offset = None
