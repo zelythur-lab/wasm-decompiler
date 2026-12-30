@@ -1,0 +1,2 @@
+tests/samples/*.c linguist-vendored
+tools/*.js linguist-vendored
